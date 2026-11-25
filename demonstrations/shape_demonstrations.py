@@ -1,4 +1,4 @@
-"""Tensor shape comments show on hover (basedpyright fork; see README.md).
+"""Tensor shapes show on hover (basedpyright fork; see README.md).
 
 ML code already writes a tensor's shape in a comment on the line that makes it:
 
@@ -13,9 +13,20 @@ The rule:
     the shape. A docstring line `name: [shape]` gives a parameter its shape.
 
 The shape travels with the type: copies, later reads, globals read in a function, attributes,
-tuples and dict keys keep it. Any operation (x.exp(), x[0], x + 1) gives a plain Tensor: the
-fork doesn't work shapes out, and nothing is checked against them. A shape never makes an
-assignment or a call fail.
+tuples and dict keys keep it.
+
+From there the fork works shapes out, so most lines need no comment:
+    - ops that keep the shape: x.exp(), x.float(), x.log_softmax(-1), -x, x * 2, F.gelu(x)
+    - an int index drops a dim: x[-1]; None adds a 1: x[..., None]
+    - reductions: x.sum(-1), x.mean((1, 2)), x.argmax(-1, keepdim=True), x.sum()
+    - broadcasting: [C, B, T, 1] == [B, T, 1] is [C, B, T, 1]
+    - expand(C, -1), gather, squeeze, unsqueeze, expand_as, view, flatten, transpose, permute,
+      x @ y, torch.cat, torch.stack, F.kl_div(..., reduction="none")
+    - slices, with + and - on dim sizes: rows[:, :-1] of [B, T+1] is [B, T]
+A comment on the line wins over a worked-out shape. Anything else (x[mask], two shapes that
+don't broadcast, a generic function's result) gives a plain Tensor, and nothing is checked: a
+shape never makes an assignment or a call fail. Hovering the method or function in a call
+shows the call's shape as the return type: def argmax(...) -> Tensor[C, B, T, 1].
 
 Hover, reveal_type and errors print the shape as Tensor[C B T V]. That spelling is display
 only, not valid in annotations; the comments are plain comments, so the code never needs the
@@ -52,9 +63,8 @@ reveal_type(same)  # Tensor[C B T V]
 hits = logp.argmax(-1, keepdim=True) == top  # [C B T 1]
 reveal_type(logp)  # Tensor[C B T V]   (still, lines later)
 
-# Any operation gives a plain Tensor: the fork doesn't work shapes out.
 probs = logp.exp()
-reveal_type(probs)  # Tensor
+reveal_type(probs)  # Tensor[C B T V]   (an op that keeps the shape: no comment needed)
 
 
 def later() -> None:
@@ -72,10 +82,7 @@ reveal_type(inp)  # Tensor[C B T-1 V]
 reveal_type(tgt)  # Tensor[C B T-1 V]
 
 # %% 🆕 A statement over several lines: the comment after its closing )
-agree = (
-    hits.float()
-    .mean((1, 2, 3))
-)  # [C]
+agree = hits.float().mean((1, 2, 3))  # [C]
 reveal_type(agree)  # Tensor[C]
 
 
@@ -119,9 +126,41 @@ xs = [logits]
 xs.append(x)  # a list can hold other shapes later, so its element type has none
 reveal_type(xs)  # list[Tensor]
 
+# %% 🆕 Worked out from operations: my_logit_lens.py with only the comments it still needs
+lens_logits = torch.randn(C, B, T, V)  # [C, B, T, V]
+rows = torch.randint(0, V, (B, T + 1))  # [B, T+1]
+
+lp = lens_logits.log_softmax(-1)
+reveal_type(lp)  # Tensor[C, B, T, V]   (keeps the shape)
+last = lp[-1]
+reveal_type(last)  # Tensor[B, T, V]   (an int index drops the first dim)
+guess = last.argmax(-1, keepdim=True)
+reveal_type(guess)  # Tensor[B, T, 1]   (keepdim makes the last dim 1)
+hit = lp.argmax(-1, keepdim=True) == guess
+reveal_type(hit)  # Tensor[C, B, T, 1]   (broadcasting: [C, B, T, 1] == [B, T, 1])
+reveal_type(hit.float().mean((1, 2, 3)))  # Tensor[C]   (mean over dims 1, 2, 3 drops them)
+kl_pos = (last.exp() * (last - lp)).sum(-1)
+reveal_type(kl_pos)  # Tensor[C, B, T]
+
+x_in, y_out = rows[:, :-1], rows[:, 1:]
+reveal_type(x_in)  # Tensor[B, T]   (T+1 sliced by :-1 is T)
+reveal_type(y_out[..., None])  # Tensor[B, T, 1]   (None adds a dim of 1)
+p_real = lp.gather(-1, y_out[..., None].expand(C, -1, -1, -1)).squeeze(-1)
+reveal_type(p_real)  # Tensor[C, B, T]   (expand names the new dim C; gather, squeeze)
+up = p_real[1:] > p_real[:-1]
+reveal_type(up)  # Tensor[C-1, B, T]
+rise_mean = up.float().mean((1, 2))
+rise = torch.cat([rise_mean.new_tensor([float('nan')]), rise_mean])
+reveal_type(rise)  # Tensor[C]   (cat adds 1 + (C-1))
+
+q = torch.randn(B, T, 16)  # [B T E]
+reveal_type(q @ q.transpose(-1, -2))  # Tensor[B T T]
+reveal_type(q.flatten(0, 1))  # Tensor[B*T E]
+reveal_type(q[q > 0])  # Tensor   (a mask: not worked out)
+
 # %% Not a shape (on purpose)
-img = (frames.float() + 1) / 2  # -> [0,1]
-reveal_type(img)  # Tensor   (the comment doesn't start with [: a value range, not a shape)
+noise = torch.rand(B, T)  # -> [0, 1)
+reveal_type(noise)  # Tensor   (the comment doesn't start with [: a value range, not a shape)
 
 n_layers = len(logits)  # [C]
 reveal_type(n_layers)  # int   (not a tensor)
@@ -130,6 +169,6 @@ w: Tensor = logits
 reveal_type(w)  # Tensor   (a declared type wins over the value's shape, as with dicts)
 
 # Shapes never cause errors: a plain Tensor fits a Tensor[C] parameter, and back.
-per_layer(probs.sum((1, 2, 3)), ['embed', 'attn0', 'ffn0'])
+per_layer(torch.rand(3), ['embed', 'attn0', 'ffn0'])
 
 print(agree.shape, inp.shape, per_layer(agree, ['embed', 'attn0', 'ffn0']))
