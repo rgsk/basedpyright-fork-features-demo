@@ -9,8 +9,11 @@ Stock basedpyright ignores the comment, so hovering logp, three lines later, say
 The rule:
     A comment that starts with a bracket, after an assignment or a variable annotation,
     gives the tensors on that line a shape: the text inside the brackets, kept as written
-    (spaces or commas, C-1, (B*T), B=4). `# each [B T]` gives every name of a tuple target
-    the shape. A docstring line `name: [shape]` gives a parameter its shape.
+    (spaces or commas, C-1, (B*T), B=4). On a tuple target, `# each [B T]` gives every name
+    the shape and `# [B, T+1], [B, T]` one shape per name, also when unpacking a generator
+    or a list. A line `name: [shape]` in a function's docstring, or in a comment at the top
+    of its body, gives a parameter its shape (an unannotated one becomes a Tensor), and
+    `out: [shape]` (or `out: x, y each [B, T]`) gives its return value one.
 
 The shape travels with the type: copies, later reads, globals read in a function, attributes,
 tuples and dict keys keep it.
@@ -22,11 +25,15 @@ From there the fork works shapes out, so most lines need no comment:
     - broadcasting: [C, B, T, 1] == [B, T, 1] is [C, B, T, 1]
     - expand(C, -1), gather, squeeze, unsqueeze, expand_as, view, flatten, transpose, permute,
       x @ y, torch.cat, torch.stack, F.kl_div(..., reduction="none")
-    - slices, with + and - on dim sizes: rows[:, :-1] of [B, T+1] is [B, T]
+    - slices with int bounds, with + and - on dim sizes: rows[:, :-1] of [B, T+1] is [B, T]
+    - view/reshape with one -1: [B, T, V].reshape(B * T, -1) is [B*T, V]; multinomial
+    - your own functions' results (inferred, or bounded by a `-> Tensor` annotation), and a
+      module call runs its forward: model(x) has forward's shape
 A comment on the line wins over a worked-out shape. Anything else (x[mask], two shapes that
-don't broadcast, a generic function's result) gives a plain Tensor, and nothing is checked: a
-shape never makes an assignment or a call fail. Hovering the method or function in a call
-shows the call's shape as the return type: def argmax(...) -> Tensor[C, B, T, 1].
+don't broadcast, x[i : i + n], a generic function's result) gives a plain Tensor, and nothing
+is checked: a shape never makes an assignment or a call fail. Hovering the method, function
+or module in a call shows the call's shape as the return type: def argmax(...) ->
+Tensor[C, B, T, 1].
 
 Hover, reveal_type and errors print the shape as Tensor[C B T V]. That spelling is display
 only, not valid in annotations; the comments are plain comments, so the code never needs the
@@ -76,10 +83,17 @@ x = torch.randn(B, T, 16)  # [B T E]
 x = x.reshape(B * T, 16)  # [(B*T) E]
 reveal_type(x)  # Tensor[(B*T) E]
 
-# %% 🆕 Several names on one line: "each"
+# %% 🆕 Several names on one line: "each", or one shape per name
 inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # each [C B T-1 V]
 reveal_type(inp)  # Tensor[C B T-1 V]
 reveal_type(tgt)  # Tensor[C B T-1 V]
+
+full, short = logits[0], logits[0, :, :-1]  # [B, T, V], [B, T-1, V]
+reveal_type(short)  # Tensor[B, T-1, V]   (left to right; a count that doesn't match gives nothing)
+
+qkv = torch.randn(3, B, T, 16)  # [3, B, T, E]
+q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # each [B, nh, T, hs]
+reveal_type(k_)  # Tensor[B, nh, T, hs]   (unpacking a generator or a list works too)
 
 # %% 🆕 A statement over several lines: the comment after its closing )
 agree = hits.float().mean((1, 2, 3))  # [C]
@@ -116,6 +130,66 @@ def per_layer(t: Tensor, names: list[str]) -> dict[str, float]:
 
 
 reveal_type(per_layer)  # (t: Tensor[C], names: list[str]) -> dict[str, float]
+
+
+# %% 🆕 The same lines as comments at the top of the body; unannotated parameters
+def norm(x, conditioning=None):
+    # x: [B, T, P, E]
+    # conditioning: [B, T, E]
+    reveal_type(x)  # Tensor[B, T, P, E]   (no annotation: the shape line makes it a Tensor)
+    reveal_type(conditioning)  # Tensor[B, T, E] | None   (None default)
+    return x
+
+
+# %% 🆕 Return shapes: from the body, through a `-> Tensor` annotation, or `out:`
+def get_batch(d: Tensor, *, batch_size: int, block_size: int):
+    ix = torch.randint(len(d) - block_size, (batch_size,))  # [B]
+    xb = torch.stack([d[i : i + block_size] for i in ix])  # [B, T]
+    yb = torch.stack([d[i + 1 : i + 1 + block_size] for i in ix])  # [B, T]
+    return xb.to('cpu'), yb.to('cpu')
+
+
+reveal_type(get_batch)  # (d: Tensor, *, batch_size: int, block_size: int) -> tuple[Tensor[B, T], Tensor[B, T]]
+xb, yb = get_batch(torch.arange(100), batch_size=B, block_size=T)
+reveal_type(xb)  # Tensor[B, T]   (no comment needed at the call)
+
+
+def get_batch_declared(d: Tensor) -> tuple[Tensor, Tensor]:
+    return d[None], d[None]
+
+
+reveal_type(get_batch_declared(per_row := torch.randn(T))[0])  # Tensor   (d has no shape here)
+
+
+def windows(d: Tensor, n: int) -> tuple[Tensor, Tensor]:
+    # d: [N]
+    # out: x, y each [B, T]
+    return d[: n * T].view(n, T), d[1 : n * T + 1].view(n, T)
+
+
+reveal_type(windows(torch.arange(100), 4))  # tuple[Tensor[B, T], Tensor[B, T]]   (out: wins)
+
+
+# %% 🆕 Calling a module runs its forward: its shapes come through
+class Head(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.proj = nn.Linear(16, V)
+
+    def forward(self, h: Tensor) -> Tensor:
+        """
+        h: [B, T, E]
+        out: [B, T, V]
+        """
+        return self.proj(h)
+
+
+head = Head()
+out_logits = head(torch.randn(B, T, 16))
+reveal_type(out_logits)  # Tensor[B, T, V]   (stock: Any)
+reveal_type(out_logits.reshape(B * T, -1))  # Tensor[B*T, V]   (a -1 takes what's left)
+nxt = torch.multinomial(out_logits[:, -1].softmax(-1), num_samples=1)
+reveal_type(nxt)  # Tensor[B, 1]
 
 # %% 🆕 Containers: tuples and dict keys keep shapes, lists and sets drop them
 pair = (logits, x)
@@ -160,13 +234,20 @@ reveal_type(q[q > 0])  # Tensor   (a mask: not worked out)
 
 # %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
 # With my-vscode-extension's shape markers, each `?` below is replaced on screen by the shape,
-# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# [B, T]`. The text
+# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# each [B, T]`. The text
 # stays `# [?]`, so it follows the code as it changes. A marker gives no shape itself.
 # (`?`, not an empty `[]`: typing `[` gets the `]` for free, and `# []` is a 0-d tensor.)
 marked = lens_logits.log_softmax(-1)  # [?]
 guess2 = marked[-1].argmax(-1, keepdim=True)  # [?] the model's guess
 x2, y2 = rows[:, :-1], rows[:, 1:]  # [?]
 reveal_type(guess2)  # Tensor[B, T, 1]
+
+# %% 🆕 Comments you can drop: reportRedundantShapeComment
+# Off by default. `basedpyright --rule reportRedundantShapeComment=information <file>` reports
+# the comment below (the fork works out [B, T, V] without it); in VS Code,
+# `rgsk: Toggle Redundant Shape Comments` strikes it through.
+redundant = lens_logits[0].exp()  # [B, T, V]
+reveal_type(redundant)  # Tensor[B, T, V]
 
 # %% Not a shape (on purpose)
 noise = torch.rand(B, T)  # -> [0, 1)
