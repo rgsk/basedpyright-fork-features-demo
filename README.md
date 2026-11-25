@@ -1,6 +1,6 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-25 (fork `dev` at acc1d2a52).*
+*Last updated: 2026-11-25 (fork `dev` at 11290ee3e).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
@@ -221,6 +221,7 @@ as they are, so both `# [C B T V]` and `# [B, T, C, H, W]` work. Text after the 
 | Feature | Example |
 |---|---|
 | An assignment line | `top = ...  # [B T 1]: the guess at each position` gives `Tensor[B T 1]`; `# []` is a 0-d tensor |
+| Markers: `# [?]` | `top = ...  # [?] the guess` gives no shape of its own: it marks where the editor shows the worked-out one, so the line reads `# [B, T, 1] the guess` and stays current (`?`, not `[]`: typing `[` gets the `]` for free, so only the `?` says a shape was asked for). The fork's server answers `basedpyright.tensorShapes` with each marker's shape; the shape markers in my-vscode-extension (a personal extension) draw them in comment color (inlay hints would need `editor.inlayHints.enabled`, which shows every other hint too) |
 | A statement over several lines | the comment after its closing `)`: `)  # [C B T]` |
 | Several names | `x, y = rows[:, :-1], rows[:, 1:]  # each [B T]` gives both `Tensor[B T]` |
 | Fields | `logits: Tensor  # [C, B, T, V]` in a Protocol or class shows through `lens.logits`; `self.w = nn.Parameter(...)  # [E E]` is `Parameter[E E]` |

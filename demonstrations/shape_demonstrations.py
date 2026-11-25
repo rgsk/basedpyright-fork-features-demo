@@ -158,6 +158,16 @@ reveal_type(q @ q.transpose(-1, -2))  # Tensor[B T T]
 reveal_type(q.flatten(0, 1))  # Tensor[B*T E]
 reveal_type(q[q > 0])  # Tensor   (a mask: not worked out)
 
+# %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
+# With my-vscode-extension's shape markers, each `?` below is replaced on screen by the shape,
+# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# [B, T]`. The text
+# stays `# [?]`, so it follows the code as it changes. A marker gives no shape itself.
+# (`?`, not an empty `[]`: typing `[` gets the `]` for free, and `# []` is a 0-d tensor.)
+marked = lens_logits.log_softmax(-1)  # [?]
+guess2 = marked[-1].argmax(-1, keepdim=True)  # [?] the model's guess
+x2, y2 = rows[:, :-1], rows[:, 1:]  # [?]
+reveal_type(guess2)  # Tensor[B, T, 1]
+
 # %% Not a shape (on purpose)
 noise = torch.rand(B, T)  # -> [0, 1)
 reveal_type(noise)  # Tensor   (the comment doesn't start with [: a value range, not a shape)
