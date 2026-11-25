@@ -1,13 +1,13 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-19 (fork `dev` at 10d4c6ea9).*
+*Last updated: 2026-11-25 (fork `dev` at 2c20b90f6).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
 `frozendict` (PEP 814), and of PyTorch's `nn.ModuleDict`, its own type, inferred from how the dict is built, and
 does the same for the attributes of a `types.SimpleNamespace`. It also keeps PyTorch code typed: calling a module,
 `nn.Sequential`, `nn.ModuleList` and `float ** float` no longer give `Any`, and neither do the axes of matplotlib's
-`plt.subplots(n, m)`.
+`plt.subplots(n, m)`. A tensor's shape comment (`x = f()  # [B T E]`) shows on hover: `x` is a `Tensor[B T E]`.
 It also fixes a stock bug: VS Code showed no errors in notebooks (`.ipynb`), because the server answered every cell's
 diagnostics request with an empty list.
 
@@ -21,6 +21,7 @@ diagnostics request with an empty list.
 | [dict_demonstrations.py](demonstrations/dict_demonstrations.py) | plain dicts remember their keys; writes update them | 2 |
 | [simplenamespace_demonstrations.py](demonstrations/simplenamespace_demonstrations.py) | `SimpleNamespace` remembers its attributes; typos are errors; fits Protocols | 6 |
 | [ml_demonstrations.py](demonstrations/ml_demonstrations.py) | PyTorch: module calls, `Sequential`, `ModuleList`, `ModuleDict`, `float ** float` | 5 |
+| [shape_demonstrations.py](demonstrations/shape_demonstrations.py) | PyTorch: a shape comment (`# [B T E]`) shows on hover as `Tensor[B T E]` | 0 |
 | [matplotlib_demonstrations.ipynb](demonstrations/matplotlib_demonstrations.ipynb) | matplotlib: the axes of `plt.subplots(n, m)` are `Axes`, not `Any` (a notebook, with its plots) | 2 |
 
 Each `reveal_type(...)` line has the checker's result in a comment, each intended error is marked, and every file
@@ -198,6 +199,38 @@ What stays as today: sizes that aren't literal numbers with the default `squeeze
 1-D or 2-D depending on `n`, and a single `Axes` when every size is 1), so pass `squeeze=False` there; a `squeeze`
 that isn't a literal; and anything else on the array (`.shape`, `.T`, `.reshape(...)`). `ndarray[Axes, ndim=1]` is
 display only, not valid in annotations. The fork code is one file (`matplotlibAxes.ts`) plus a few calls into it.
+
+## PyTorch: shape comments on tensors
+
+ML code writes a tensor's shape in a comment on the line that makes it, but stock basedpyright's hover says only
+`Tensor`. The fork reads the comment:
+
+```python
+logp = logits.log_softmax(-1)  # [C B T V]
+final = logp[-1]               # [B T V]
+logp                           # Tensor[C B T V]   (hover, any later line; stock: Tensor)
+```
+
+**The rule:** a comment that starts with a bracket, after an assignment or a variable annotation, gives the tensors on
+that line a shape: the text inside the brackets, kept as written. Spaces or commas, `C-1`, `(B*T)`, `B=4` all print
+as they are, so both `# [C B T V]` and `# [B, T, C, H, W]` work. Text after the `]` is ignored.
+
+| Feature | Example |
+|---|---|
+| An assignment line | `top = ...  # [B T 1]: the guess at each position` gives `Tensor[B T 1]`; `# []` is a 0-d tensor |
+| A statement over several lines | the comment after its closing `)`: `)  # [C B T]` |
+| Several names | `x, y = rows[:, :-1], rows[:, 1:]  # each [B T]` gives both `Tensor[B T]` |
+| Fields | `logits: Tensor  # [C, B, T, V]` in a Protocol or class shows through `lens.logits`; `self.w = nn.Parameter(...)  # [E E]` is `Parameter[E E]` |
+| Parameters | a docstring line `t: [C]` gives `t` its shape, inside the body and in the signature (`(t: Tensor[C]) -> ...`) |
+| The shape travels | copies (`same = logp`), later lines, reassignments (each use shows the shape at that point), globals read in a function, tuples, and dict keys keep it |
+
+What stays as today: any operation gives a plain `Tensor` (`logp.exp()`, `logp[-1]`, `x + 1`): the fork doesn't work
+shapes out, and nothing is checked against them, so a shape never makes an assignment or a call fail. Lists and sets
+drop shapes, since they can later hold tensors of other shapes. A comment that doesn't start with a bracket isn't a
+shape (`# -> [0, 1]` is a value range), only tensors (`torch.Tensor` and subclasses) take one, and a declared type
+wins (`w: Tensor = logits` is a plain `Tensor`). Not yet: comments on their own line (`# frames: [B, T, C, H, W]`),
+on a `def` line, return shapes, and `np.ndarray`. `Tensor[B T]` is display only, not valid in annotations. The fork
+code is one file (`tensorShapes.ts`) plus the parser reading the comment.
 
 ## types.SimpleNamespace: the attributes the checker has seen
 
