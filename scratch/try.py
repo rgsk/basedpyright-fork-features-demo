@@ -12,8 +12,8 @@ logits = torch.randn(B, T, V)  # [B, T, V]
 # %% 1. Stacking or joining a list whose length isn't known (my_hooks.py: decompose)
 class Cache(Protocol):
     embed: torch.Tensor  # [B, T, E]
-    attn: list[torch.Tensor]  # each [B, T, E]
-    ffn: list[torch.Tensor]  # each [B, T, E]
+    attn: list[torch.Tensor]  # [[B, T, E]]
+    ffn: list[torch.Tensor]  # [[B, T, E]]
 
 
 def decompose(cache: Cache):
@@ -31,7 +31,7 @@ def collect(n_batches: int) -> torch.Tensor:
     outs = []
     for _ in range(n_batches):
         outs.append(torch.randn(B, V))  # [B, V]
-    reveal_type(torch.cat(outs))  # Tensor   (still: `outs = []` is list[Unknown], appends don't type it; `outs: list[Tensor] = []  # each [B, V]` gives Tensor[_, V])
+    reveal_type(torch.cat(outs))  # Tensor   (still: `outs = []` is list[Unknown], appends don't type it; `outs = []  # [[B, V]]` gives Tensor[_, V])
     return torch.cat(outs)
 
 

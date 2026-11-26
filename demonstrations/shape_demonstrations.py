@@ -9,11 +9,13 @@ Stock basedpyright ignores the comment, so hovering logp, three lines later, say
 The rule:
     A comment that starts with a bracket, after an assignment or a variable annotation,
     gives the tensors on that line a shape: the text inside the brackets, kept as written
-    (spaces or commas, C-1, (B*T), B=4). On a tuple target, `# each [B T]` gives every name
+    (spaces or commas, C-1, (B*T), B=4). On a tuple target, `# [B T]` gives every name
     the shape and `# [B, T+1], [B, T]` one shape per name, also when unpacking a generator
-    or a list. A line `name: [shape]` in a function's docstring, or in a comment at the top
-    of its body, gives a parameter its shape (an unannotated one becomes a Tensor), and
-    `out: [shape]` (or `out: x, y each [B, T]`) gives its return value one.
+    or a list. Containers are written as Python writes them: `[[B, T]]` a list of [B, T]
+    (`L * [[B, T]]` with a count), `{str: [B, T]}` a dict's values, `([B], [T])` a tuple,
+    `([B, T], ...)` a tuple of any length. A line `name: [shape]` in a function's docstring,
+    or in a comment at the top of its body, gives a parameter its shape (an unannotated one
+    becomes a Tensor), and `out: [shape]` (or `out: x, y [B, T]`) gives its return value one.
 
 The shape travels with the type: copies, later reads, globals read in a function, attributes,
 tuples and dict keys keep it.
@@ -87,8 +89,8 @@ x = torch.randn(B, T, 16)  # [B T E]
 x = x.reshape(B * T, 16)  # [(B*T) E]
 reveal_type(x)  # Tensor[(B*T) E]
 
-# %% 🆕 Several names on one line: "each", or one shape per name
-inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # each [C B T-1 V]
+# %% 🆕 Several names on one line: one shape for all, or one per name
+inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # [C B T-1 V]
 reveal_type(inp)  # Tensor[C B T-1 V]
 reveal_type(tgt)  # Tensor[C B T-1 V]
 
@@ -96,7 +98,7 @@ full, short = logits[0], logits[0, :, :-1]  # [B, T, V], [B, T-1, V]
 reveal_type(short)  # Tensor[B, T-1, V]   (left to right; a count that doesn't match gives nothing)
 
 qkv = torch.randn(3, B, T, 16)  # [3, B, T, E]
-q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # each [B, nh, T, hs]
+q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # [B, nh, T, hs]
 reveal_type(k_)  # Tensor[B, nh, T, hs]   (unpacking a generator or a list works too)
 
 # %% 🆕 A statement over several lines: the comment after its closing )
@@ -167,7 +169,7 @@ reveal_type(get_batch_declared(per_row := torch.randn(T))[0])  # Tensor   (d has
 
 def windows(d: Tensor, n: int) -> tuple[Tensor, Tensor]:
     # d: [N]
-    # out: x, y each [B, T]
+    # out: x, y [B, T]
     return d[: n * T].view(n, T), d[1 : n * T + 1].view(n, T)
 
 
@@ -239,7 +241,7 @@ reveal_type(q[q > 0])  # Tensor[_]   (a mask keeps `_` entries, how many isn't k
 
 # %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
 # With my-vscode-extension's shape markers, each `?` below is replaced on screen by the shape,
-# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# each [B, T]`. The text
+# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# [B, T]`. The text
 # stays `# [?]`, so it follows the code as it changes. A marker gives no shape itself.
 # (`?`, not an empty `[]`: typing `[` gets the `]` for free, and `# []` is a 0-d tensor.)
 marked = lens_logits.log_softmax(-1)  # [?]
@@ -280,11 +282,15 @@ def dtype_lines(ids):
 as_float = tokens  # float[B, T]
 reveal_type(as_float)  # Tensor[B, T]   (a written dtype wins; `float` clears it)
 
-# %% 🆕 Declared lists and dicts: `# each [shape]` shapes their elements
+# %% 🆕 Lists, dicts and tuples: comments written the way Python writes the value
+# `[[B, T, E]]` a list of [B, T, E] (`L * [[B, T, E]]` with a count), `{str: [B, T, E]}` a dict's
+# values, `([B], [T])` a tuple, `([B, T], ...)` a tuple of any length. A plain `[B, T, E]` is
+# always a tensor: it never reaches into a container.
 class Cache(Protocol):
     embed: Tensor  # [B, T, E]
-    attn: list[Tensor]  # each [B, T, E]
-    ffn: list[Tensor]  # each [B, T, E]
+    attn: list[Tensor]  # [[B, T, E]]
+    ffn: list[Tensor]  # [[B, T, E]]
+    blocks: list[Tensor]  # L * [[B, T, E]]   (with a count)
 
 
 def decompose(cache: Cache):
@@ -301,8 +307,27 @@ def decompose(cache: Cache):
     )
 
 
+def counted(cache: Cache, h: Tensor):
+    # h has no shape of its own, so each comment below is the only place its shape comes from.
+    reveal_type(cache.blocks)  # list[L * Tensor[B, T, E]]
+    reveal_type(torch.stack(cache.blocks))  # Tensor[L, B, T, E]   (without a count: Tensor[_, B, T, E])
+    norms = []  # [[C]]
+    reveal_type(norms)  # list[Tensor[C]]   (an empty list: what it will hold)
+    first, rest = h, [h]  # [B, T, E], [[B, T, E]]
+    reveal_type(rest)  # list[Tensor[B, T, E]]   (stock: list[Tensor])
+    pair = (h, h[0])  # ([B, T, E], [T, E])
+    reveal_type(pair)  # tuple[Tensor[B, T, E], Tensor[T, E]]
+    chunks = h.chunk(4, dim=-1)  # ([B, T, E/4], ...)   (any length, like tuple[Tensor, ...])
+    reveal_type(chunks)  # tuple[Tensor[B, T, E/4], ...]
+    qkv = (h, h, h)  # 3 * ([B, T, E],)   (a count, as (x,) * 3 builds one)
+    reveal_type(qkv)  # tuple[Tensor[B, T, E], Tensor[B, T, E], Tensor[B, T, E]]
+    wrong = (h, h, h)  # 2 * ([B, T, E],)
+    reveal_type(wrong)  # tuple[Tensor, Tensor, Tensor]   (2 doesn't match the 3 elements: ignored)
+    return norms
+
+
 def acts_of(n: int):
-    acts: dict[str, Tensor] = {}  # each [B, T, E]   (a dict's values)
+    acts: dict[str, Tensor] = {}  # {str: [B, T, E]}   (a dict's values)
     reveal_type(acts['embed'])  # Tensor[B, T, E]
     reveal_type(acts.get('final'))  # Tensor[B, T, E] | None
     return [acts[f'attn{i}'] for i in range(n)]
