@@ -235,7 +235,7 @@ reveal_type(rise)  # Tensor[C]   (cat adds 1 + (C-1))
 q = torch.randn(B, T, 16)  # [B T E]
 reveal_type(q @ q.transpose(-1, -2))  # Tensor[B T T]
 reveal_type(q.flatten(0, 1))  # Tensor[B*T E]
-reveal_type(q[q > 0])  # Tensor   (a mask: not worked out)
+reveal_type(q[q > 0])  # Tensor[_]   (a mask keeps `_` entries, how many isn't known)
 
 # %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
 # With my-vscode-extension's shape markers, each `?` below is replaced on screen by the shape,
@@ -316,6 +316,20 @@ def write_norms(cache: Cache):
     # Hovering the [ or ] of a subscript shows `(index) Tensor[C, B, T, E][:, 0, -1] -> Tensor[C, E]`,
     # hovering an operator `(operator) Tensor[C, E] * Tensor[C, E] -> Tensor[C, E]`.
     return stack[:, 0, -1] * stack[:, 0, -1]
+
+
+# %% 🆕 `_`: a size not known keeps the other dims
+def joined(cache: Cache):
+    parts = [cache.embed]
+    for a, f in zip(cache.attn, cache.ffn, strict=True):
+        parts += [a, f]
+    stack = torch.stack(parts)
+    reveal_type(stack)  # Tensor[_, B, T, E]   (as many as the list holds; before: Tensor)
+    reveal_type(stack.sum(0))  # Tensor[B, T, E]   (reducing over `_` removes it)
+    mask = cache.embed.sum(-1) > 0
+    reveal_type(cache.embed[mask])  # Tensor[_, E]   (the positions the mask keeps)
+    reveal_type(mask.nonzero())  # Tensor long[_, 2]
+    return stack
 
 
 # %% 🆕 numpy arrays take shapes too: ndarray int64[n, T+1]
