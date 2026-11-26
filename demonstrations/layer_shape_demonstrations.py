@@ -13,6 +13,8 @@ from. This file shows where the shapes come from in a model, with almost no comm
       add the heads back up: nh heads of [B, T, hs] are [B, T, E]
     - a factory returning one of several modules keeps the shape they agree on
     - slices with names are honest: xs[i : i + batch_size] is at most B rows, [≤B, ...]
+    - buffers: self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size)))
+      makes self.tril a Tensor[T, T]
     - return shapes: `# [?]` after a return, after the signature, or in an `out:` line
 
 The letters come from the legend below: a `dims:` section in the module docstring, one letter
@@ -177,6 +179,20 @@ def batches(xs: Tensor, ixs: Tensor, batch_size: int, block_size: int) -> None:
     reveal_type(xs[1:3])  # Tensor[2, T]   (int bounds stay exact)
 
 
+# %% 🆕 Buffers: a registered buffer is the tensor it was registered with
+class CausalMask(nn.Module):
+    def __init__(self, block_size: int):
+        super().__init__()
+        self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size)), persistent=False)
+
+    def forward(self, scores: Tensor) -> Tensor:
+        # scores: [B, T, T]
+        B, T, _ = scores.shape
+        reveal_type(self.tril)  # Tensor[T, T]   (stock: Tensor | Module, from Module.__getattr__)
+        reveal_type(self.tril[:T, :T])  # Tensor[T, T]   (x[:T] of a T dim is all of it)
+        return scores.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
+
+
 # %% 🆕 Return shapes: `# [?]` after the return, after the signature, or in an `out:` line
 # With my-vscode-extension's shape markers, each `?` is shown as the worked-out shape:
 # `return x @ w  # [B, V]`, `) -> Tensor:  # [B, V]`, `# out: [B, V]`. A written shape there
@@ -203,5 +219,6 @@ print(
     MultiHead(cfg)(x).shape,
     mixer(x).shape,
     mlp(x).shape,
+    CausalMask(8)(torch.zeros(2, 8, 8)).shape,
     project(torch.zeros(2, 4), torch.zeros(4, 3)).shape,
 )

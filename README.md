@@ -1,6 +1,6 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-26 (fork `dev` at c5862cbb6).*
+*Last updated: 2026-11-26 (fork `dev` at e86aed5d9).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
@@ -276,6 +276,8 @@ ix = torch.randint(len(d) - block_size, (batch_size,))   # Tensor[B]
 chunk = xs[i : i + batch_size]                           # Tensor[≤B, T]   (the last chunk is shorter)
 self.heads = nn.ModuleList([Head(...) for _ in range(n_head)])   # ModuleList[nh * Head]
 out = torch.cat([h(x) for h in self.heads], dim=-1)      # Tensor[B, T, E]   (nh heads of hs)
+self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
+self.tril                                                # Tensor[T, T]   (stock: Tensor | Module)
 ```
 
 | Feature | Example |
@@ -287,6 +289,7 @@ out = torch.cat([h(x) for h in self.heads], dim=-1)      # Tensor[B, T, E]   (nh
 | Sizes | `torch.zeros/ones/empty/rand/randn(B, T)` (or a tuple or list), `torch.full((B, T), v)`, `torch.randint(high, (B, T))`, `torch.arange(T)` and `arange(1, T + 1)` (`[T]`; with a step, no shape), `torch.linspace(a, b, n)`, `torch.eye(n)`, `torch.randperm(n)` |
 | einops `rearrange` | the pattern's names take the input's dims, whatever their case: `"b t (three e) -> three b t e"` with `three=3` on `[B, T, 3*E]` is `[3, B, T, E]`. A group works out its one unknown part, cancelling what it can (`(nh hs)` on `E` with `nh=...` gives `E/nh`; `(three nh hs)` on `3*E` gives the same), groups on the right multiply (`2*2*C` is `4*C`, `nh*(E/nh)` is `E`); `...`, `()` and `1` work |
 | Joining many | `torch.cat` / `torch.stack` over a comprehension count what's iterated (a tensor's rows, `range(n)`, a `ModuleList`): `torch.cat([h(x) for h in self.heads], dim=-1)` of `nh` heads of `[B, T, hs]` is `[B, T, nh*hs]`, which the legend makes `E` |
+| Buffers | `self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))` in any method makes `self.tril` that tensor, `Tensor[T, T]`, in the class, its subclasses and on instances (stock: `Tensor \| Module`, from `Module.__getattr__`); the name may be a keyword too (`name=..., tensor=...`), and a buffer registered as `None` keeps the stock type. `self.tril[:T, :T]` stays `[T, T]`: `x[:T]` of a `T` dim is all of it |
 
 Not yet: conv and attention layers (`nn.Conv2d`, `nn.MultiheadAttention`), einops' `repeat`/`reduce`, hovering a
 legend letter to see its line.
