@@ -91,10 +91,10 @@ reveal_type(double(x))  # Tensor[B, T, 2*E]
 # %% 🆕 Tensors made from sizes
 def sizes(batch_size: int, block_size: int, n: int) -> None:
     reveal_type(torch.zeros(batch_size, n))  # Tensor[B, n]
-    reveal_type(torch.randint(10, (batch_size, block_size)))  # Tensor[B, T]
-    reveal_type(torch.arange(block_size))  # Tensor[T]
-    reveal_type(torch.arange(1, block_size + 1))  # Tensor[T]   (end - start)
-    reveal_type(torch.arange(0, n, 2))  # Tensor   (a step divides: not worked out)
+    reveal_type(torch.randint(10, (batch_size, block_size)))  # Tensor long[B, T]
+    reveal_type(torch.arange(block_size))  # Tensor long[T]
+    reveal_type(torch.arange(1, block_size + 1))  # Tensor long[T]   (end - start)
+    reveal_type(torch.arange(0, n, 2))  # Tensor long   (a step divides: not worked out)
     reveal_type(torch.full((batch_size, n), 0.5))  # Tensor[B, n]
     reveal_type(torch.eye(n))  # Tensor[n, n]
 

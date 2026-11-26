@@ -1,6 +1,6 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-26 (fork `dev` at e86aed5d9).*
+*Last updated: 2026-11-26 (fork `dev` at 031b59a51).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
@@ -213,8 +213,8 @@ ML code writes a tensor's shape in a comment on the line that makes it, but stoc
 rows = val_rows(B, T=T)        # [B, T+1]
 x, y = rows[:, :-1], rows[:, 1:]               # Tensor[B, T] each: worked out, no comment
 logp = lens.logits.log_softmax(-1)             # Tensor[C, B, T, V]   (stock: Tensor)
-top = logp[-1].argmax(-1, keepdim=True)        # Tensor[B, T, 1]
-hits = logp.argmax(-1, keepdim=True) == top    # Tensor[C, B, T, 1]
+top = logp[-1].argmax(-1, keepdim=True)        # Tensor long[B, T, 1]
+hits = logp.argmax(-1, keepdim=True) == top    # Tensor bool[C, B, T, 1]
 ```
 
 **The rule:** a comment that starts with a bracket, after an assignment or a variable annotation, gives the tensors on
@@ -237,7 +237,8 @@ as they are, so both `# [C B T V]` and `# [B, T, C, H, W]` work. Text after the 
 | Reductions | `x.sum(-1)`, `x.mean((1, 2))`, `x.argmax(-1, keepdim=True)`, `x.sum()` is `Tensor[]`; `F.kl_div(..., reduction="none")` keeps the input's shape, the default reduction gives `Tensor[]` |
 | Broadcasting | two shapes lined up from the right, where a 1 or a missing dim takes the other's: `[C, B, T, 1] == [B, T, 1]` is `[C, B, T, 1]` |
 | Reshaping | `expand(C, -1, -1)` (the new dim is named by the argument's text), `expand_as`, `gather` (the index's shape), `squeeze`, `unsqueeze`, `view`/`reshape` (one `-1` takes what the other sizes leave: `[B, T, V].reshape(B * T, -1)` is `[B*T, V]`; with every size given, the source's shape isn't needed), `flatten` (`B*T`), `transpose`, `permute`, `.T`, `x @ y`, `torch.cat` (sizes add: `1 + (C-1)` is `C`), `torch.stack` (also over a comprehension: `torch.stack([d[i : i + T] for i in ix])` with `ix` of `[B]` is `[B, ≤T]`), `multinomial(probs, num_samples=1)` (`[B, V]` gives `[B, 1]`), `F.scaled_dot_product_attention` (the query's dims with the value's last). A result whose source has 0 or 1 dims prints with commas. `3E` in a comment means `3*E` |
-| Hovering a call | the method or function name shows the call's shape as its return type: `def argmax(dim: int \| None = None, keepdim: bool = False) -> Tensor[C, B, T, 1]` |
+| Hovering a call | the method or function name shows the call's shape as its return type: `def argmax(dim: int \| None = None, keepdim: bool = False) -> Tensor long[C, B, T, 1]` |
+| Dtypes | a tensor that isn't a float shows its dtype before the shape: `Tensor bool[T, T]`, `Tensor long[B, T]` (`Tensor bool` with no shape known); floats show none, as before, and so does a tensor whose dtype isn't known. Worked out from `dtype=torch.bool` (or `torch.long`, `torch.int64`, ...), comparisons and `isnan`/`logical_*` (bool), `argmax`/`argsort`/`multinomial`/`randint`/`randperm`, an `arange` of ints and `torch.tensor` of ints (long), casts (`x.long()`, `x.bool()`, `x.to(torch.bool)`; `x.float()` clears it), and Python numbers joining in as torch promotes them (`idx + 1` stays long, `idx * 0.5` and `idx / 2` are floats, a sum of bools or ints is long). Indexing, reshaping, `masked_fill`, `torch.tril`, `torch.cat` of one dtype, `.to(device)`, iterating and buffers keep it. A comment can write one before its bracket: `# long[B, T]`, `idx: long[B, T]` in a docstring, `out: bool[B, T]`, `# [B, T], long[B]` on a tuple (`int64` reads as `long`, `float` clears it); a comment without one keeps the worked-out dtype. A `# [?]` marker shows it too (`# bool[T, T]`), and `reportRedundantShapeComment` counts a written dtype only when it's the worked-out one. Display only, like shapes |
 | Comments you can drop | `reportRedundantShapeComment` (off by default) reports a trailing `# [...]` whose shape the fork works out anyway, spaces vs commas aside, also `each [...]` and `[...], [...]` on a tuple. For a one-off check without touching the config: `basedpyright --rule reportRedundantShapeComment=information src/` (the fork's `--rule <name>=<level>` works for any rule). In the editor, `rgsk: Toggle Redundant Shape Comments` (my-vscode-extension) strikes them through, from the fork's `basedpyright.redundantShapeComments` command, whatever the project's config says |
 
 A comment on the line wins over a worked-out shape. Anything not worked out gives a plain `Tensor`: a mask or tensor

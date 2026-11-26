@@ -29,6 +29,8 @@ From there the fork works shapes out, so most lines need no comment:
     - view/reshape with one -1: [B, T, V].reshape(B * T, -1) is [B*T, V]; multinomial
     - your own functions' results (inferred, or bounded by a `-> Tensor` annotation), and a
       module call runs its forward: model(x) has forward's shape
+A tensor that isn't a float also shows its dtype before the shape: x > 0 is Tensor bool[B, T],
+argmax(-1) is Tensor long[B, T]; a comment can write one too (`# long[B, T]`, `idx: long[B, T]`).
 A comment on the line wins over a worked-out shape. Anything else (x[mask], two shapes that
 don't broadcast, x[i : i + n], a generic function's result) gives a plain Tensor, and nothing
 is checked: a shape never makes an assignment or a call fail. Hovering the method, function
@@ -58,7 +60,7 @@ frames = torch.randn(B, T, 3, 8, 8)  # [B, T, C, H, W]
 reveal_type(frames)  # Tensor[B, T, C, H, W]   (commas kept as written)
 
 top = logits[-1].argmax(-1, keepdim=True)  # [B T 1]: the model's guess at each position
-reveal_type(top)  # Tensor[B T 1]   (text after the ] is ignored)
+reveal_type(top)  # Tensor long[B T 1]   (text after the ] is ignored)
 
 loss = logits.mean()  # []
 reveal_type(loss)  # Tensor[]   (a 0-d tensor)
@@ -189,7 +191,7 @@ out_logits = head(torch.randn(B, T, 16))
 reveal_type(out_logits)  # Tensor[B, T, V]   (stock: Any)
 reveal_type(out_logits.reshape(B * T, -1))  # Tensor[B*T, V]   (a -1 takes what's left)
 nxt = torch.multinomial(out_logits[:, -1].softmax(-1), num_samples=1)
-reveal_type(nxt)  # Tensor[B, 1]
+reveal_type(nxt)  # Tensor long[B, 1]
 
 # %% 🆕 Containers: tuples and dict keys keep shapes, lists and sets drop them
 pair = (logits, x)
@@ -209,20 +211,20 @@ reveal_type(lp)  # Tensor[C, B, T, V]   (keeps the shape)
 last = lp[-1]
 reveal_type(last)  # Tensor[B, T, V]   (an int index drops the first dim)
 guess = last.argmax(-1, keepdim=True)
-reveal_type(guess)  # Tensor[B, T, 1]   (keepdim makes the last dim 1)
+reveal_type(guess)  # Tensor long[B, T, 1]   (keepdim makes the last dim 1)
 hit = lp.argmax(-1, keepdim=True) == guess
-reveal_type(hit)  # Tensor[C, B, T, 1]   (broadcasting: [C, B, T, 1] == [B, T, 1])
+reveal_type(hit)  # Tensor bool[C, B, T, 1]   (broadcasting: [C, B, T, 1] == [B, T, 1])
 reveal_type(hit.float().mean((1, 2, 3)))  # Tensor[C]   (mean over dims 1, 2, 3 drops them)
 kl_pos = (last.exp() * (last - lp)).sum(-1)
 reveal_type(kl_pos)  # Tensor[C, B, T]
 
 x_in, y_out = rows[:, :-1], rows[:, 1:]
-reveal_type(x_in)  # Tensor[B, T]   (T+1 sliced by :-1 is T)
-reveal_type(y_out[..., None])  # Tensor[B, T, 1]   (None adds a dim of 1)
+reveal_type(x_in)  # Tensor long[B, T]   (T+1 sliced by :-1 is T)
+reveal_type(y_out[..., None])  # Tensor long[B, T, 1]   (None adds a dim of 1)
 p_real = lp.gather(-1, y_out[..., None].expand(C, -1, -1, -1)).squeeze(-1)
 reveal_type(p_real)  # Tensor[C, B, T]   (expand names the new dim C; gather, squeeze)
 up = p_real[1:] > p_real[:-1]
-reveal_type(up)  # Tensor[C-1, B, T]
+reveal_type(up)  # Tensor bool[C-1, B, T]
 rise_mean = up.float().mean((1, 2))
 rise = torch.cat([rise_mean.new_tensor([float('nan')]), rise_mean])
 reveal_type(rise)  # Tensor[C]   (cat adds 1 + (C-1))
@@ -240,7 +242,7 @@ reveal_type(q[q > 0])  # Tensor   (a mask: not worked out)
 marked = lens_logits.log_softmax(-1)  # [?]
 guess2 = marked[-1].argmax(-1, keepdim=True)  # [?] the model's guess
 x2, y2 = rows[:, :-1], rows[:, 1:]  # [?]
-reveal_type(guess2)  # Tensor[B, T, 1]
+reveal_type(guess2)  # Tensor long[B, T, 1]
 
 # %% 🆕 Comments you can drop: reportRedundantShapeComment
 # Off by default. `basedpyright --rule reportRedundantShapeComment=information <file>` reports
@@ -248,6 +250,32 @@ reveal_type(guess2)  # Tensor[B, T, 1]
 # `rgsk: Toggle Redundant Shape Comments` strikes it through.
 redundant = lens_logits[0].exp()  # [B, T, V]
 reveal_type(redundant)  # Tensor[B, T, V]
+
+# %% 🆕 Dtypes: a tensor that isn't a float says so before its shape
+# Masks are bool, indices long: from comparisons, argmax, randint, an int arange, torch.tensor of
+# ints, dtype=torch.bool, x.long(), x.to(torch.bool). Floats show no dtype, as before; so does a
+# tensor whose dtype isn't known.
+tokens = torch.tensor([[5, 1, 4], [2, 2, 7]])  # [B, T]
+reveal_type(tokens)  # Tensor long[B, T]   (stock: Tensor)
+reveal_type(tokens + 1)  # Tensor long[B, T]   (long + 1 stays long)
+reveal_type(tokens / 2)  # Tensor[B, T]   (/ gives floats)
+mask = tokens == 2
+reveal_type(mask)  # Tensor bool[B, T]
+reveal_type(~mask)  # Tensor bool[B, T]
+reveal_type(mask.sum(-1))  # Tensor long[B]   (a count)
+causal = torch.tril(torch.ones(3, 3, dtype=torch.bool))
+reveal_type(causal)  # Tensor bool[3, 3]
+
+
+def dtype_lines(ids):
+    # ids: long[B, T]
+    # out: [?]
+    reveal_type(ids)  # Tensor long[B, T]   (a dtype written before the bracket)
+    return ids[:, -1]  # [?]
+
+
+as_float = tokens  # float[B, T]
+reveal_type(as_float)  # Tensor[B, T]   (a written dtype wins; `float` clears it)
 
 # %% Not a shape (on purpose)
 noise = torch.rand(*q.shape[:2])  # -> [0, 1)
