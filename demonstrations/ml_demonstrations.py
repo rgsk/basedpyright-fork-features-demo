@@ -76,7 +76,7 @@ reveal_type(from_list(x))  # Tensor   (stock: Any)
 
 # %% 🆕 ModuleList remembers its module type
 blocks = nn.ModuleList([Block(4) for _ in range(3)])
-reveal_type(blocks)  # ModuleList[Block]   (stock: ModuleList)
+reveal_type(blocks)  # ModuleList[3 * Block]   (stock: ModuleList; 3 from range(3))
 reveal_type(blocks[0])  # Block   (stock: Module)
 reveal_type(blocks[1:])  # ModuleList[Block]
 for b in blocks:
@@ -114,7 +114,7 @@ class Model(nn.Module):
         self.time_in = nn.Sequential(nn.Linear(1, 4), nn.SiLU(), nn.Linear(4, 4))
 
     def forward(self, x: Tensor, tau: Tensor) -> Tensor:
-        reveal_type(self.blocks)  # ModuleList[Block]
+        reveal_type(self.blocks)  # ModuleList[2 * Block]
         reveal_type(self.time_in)
         # Sequential[
         #     Linear([..., 1]) -> [..., 4],
@@ -150,7 +150,7 @@ reveal_type(make_backbone())  # (stock: Sequential)
 # Sequential[Conv2d, ReLU([...]) -> [...], Conv2d]
 grid = make_backbone()(torch.rand(2, 3, 32, 32))
 reveal_type(grid)  # Tensor   (stock: Any)
-reveal_type(make_blocks(2))  # ModuleList[Block]
+reveal_type(make_blocks(2))  # ModuleList[n * Block]   (the count as make_blocks wrote it)
 reveal_type(make_heads())  # (stock: ModuleDict)
 # ModuleDict[{'tau': Linear([..., 1]) -> [..., 4], 'act': ReLU([...]) -> [...]}]
 reveal_type(make_heads()['act'])  # ReLU([...]) -> [...]   (stock: Module)

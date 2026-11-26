@@ -1,6 +1,6 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-26 (fork `dev` at aa972cf16).*
+*Last updated: 2026-11-26 (fork `dev` at c5862cbb6).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
@@ -127,7 +127,7 @@ q @ k.transpose(-1, -2) * head_size**-0.5   # Tensor   (stock: Any)
 |---|---|---|
 | Calling a module uses its `forward` | `Linear(3, 4)(x)` is `Tensor`; your own `forward`'s parameters and return type are checked and used; hover on `layer` in `layer(x)` shows `def layer(input: Tensor) -> Tensor`. A class with its own `__call__` keeps it; a module without its own `forward` stays `Any` | Calling a module |
 | `Sequential` remembers its modules | `Sequential[Linear, GELU, Linear]` (shortened: each built-in layer also prints its signature, `Linear([..., 4]) -> [..., 16]`, see [shapes from layers](#pytorch-shapes-from-layers-sizes-and-einops)); a call passes the argument through each module's call in turn (nested `Sequential`s and your own modules too); hover shows the first module's parameters and the chain's return type. If a module can't take what the one before returns, it's `Unknown`, as today. Built from a list (`nn.Sequential(*layers)`, or a plain `-> nn.Sequential`), the modules can't be seen, so a call gives back the argument's type: `Tensor` in, `Tensor` out (a guess: wrong only if the last module returns something else, like a `dict`) | Sequential remembers its modules |
-| `ModuleList` remembers its module type | `ModuleList[Block]`: `for b in blocks`, `blocks[0]`, `zip`/`enumerate`/`list(...)` give `Block`, a slice keeps `ModuleList[Block]`; from `list[nn.Module]` it's `ModuleList[Module]` | ModuleList remembers its module type |
+| `ModuleList` remembers its module type | `ModuleList[Block]`: `for b in blocks`, `blocks[0]`, `zip`/`enumerate`/`list(...)` give `Block`, a slice keeps `ModuleList[Block]`; from `list[nn.Module]` it's `ModuleList[Module]`. Built from `[Block() for _ in range(n_layer)]` or a written list, it also remembers how many: `ModuleList[n_layer * Block]` (`ModuleList[2 * Block]`; a slice drops the count), hover shows each module's call (`ModuleList[nh * Head(x: Tensor[B, T, E]) -> Tensor[B, T, hs]]`), and `torch.cat([h(x) for h in heads], dim=-1)` multiplies by it | ModuleList remembers its module type |
 | Methods that return self keep them | `.to(dev)`, `.cuda()`, `.train()`, ... (declared `-> Self`) | Sequential remembers its modules |
 | Attributes keep them | `self.blocks = nn.ModuleList([...])` in `__init__` is `ModuleList[Block]` in `forward`, so `self.video: list[Block] = nn.ModuleList(...)` (an error anyway: a `ModuleList` isn't a `list`) isn't needed. A `ModuleDict` attribute is still plain (see roadmap.md) | Inside a model |
 | Return annotations keep them | `def make_backbone() -> nn.Sequential:` returning `nn.Sequential(...)` gives callers its modules; `-> nn.ModuleList` and `-> nn.ModuleDict` too. Bodies that build different ones, or ones the checker can't see (`nn.Sequential(*layers)`), keep the plain annotation | A return annotation keeps what the body builds |
@@ -267,22 +267,26 @@ dims:
     E = n_embed      embedding size
     V = vocab_size   tokens in the vocabulary
     nh = n_head      attention heads
-    hs = E/nh        head size
+    hs = head_size = E/nh   head size
 """
 self.lm_head = nn.Linear(cfg.n_embed, cfg.vocab_size)    # Linear([..., E]) -> [..., V]   (stock: Linear)
 x = self.tok(idx)                                        # Tensor[B, T, E]   (idx: [B, T])
 q, k, v = (rearrange(t, "b t (nh hs) -> b nh t hs", nh=self.n_head) for t in qkv)   # each Tensor[B, nh, T, hs]
 ix = torch.randint(len(d) - block_size, (batch_size,))   # Tensor[B]
 chunk = xs[i : i + batch_size]                           # Tensor[≤B, T]   (the last chunk is shorter)
+self.heads = nn.ModuleList([Head(...) for _ in range(n_head)])   # ModuleList[nh * Head]
+out = torch.cat([h(x) for h in self.heads], dim=-1)      # Tensor[B, T, E]   (nh heads of hs)
 ```
 
 | Feature | Example |
 |---|---|
-| The `dims:` legend | a `dims:` section in the module docstring, one indented line per letter: `E = n_embed   embedding size` (or `B  batch size`, a letter with no variable, for the reader). A size written with the variable prints as the letter, matched by the last name: `cfg.n_embed`, `self.n_embed` and `n_embed` are all `E`, and `4 * cfg.n_embed` is `4*E`. A name not in the legend prints as written (`[..., hidden]`). A letter can be defined from others: `hs = E/nh` prints `E/nh` as `hs`, and `nh*hs` multiplies back to `E` |
-| Layers | `nn.Linear(in, out)` is `Linear([..., in]) -> [..., out]`, `nn.Embedding(num, dim)` is `([...]) -> [..., dim]`, norms, dropouts and activations (`LayerNorm`, `Dropout`, `ReLU`, `GELU`, ...) keep the shape. Hover shows the signature; a call matches the argument against it: `lm_head(x)` with `x: [B, T, E]` is `[B, T, V]`. A subclass without its own `forward` (`class ResidualProj(nn.Linear)`) keeps it. `nn.Sequential` passes the shape through each layer (hover lists them one per line), `nn.ModuleList` gives each module its own |
+| The `dims:` legend | a `dims:` section in the module docstring, one indented line per letter: `E = n_embed   embedding size` (or `B  batch size`, a letter with no variable, for the reader). A size written with the variable prints as the letter, matched by the last name: `cfg.n_embed`, `self.n_embed` and `n_embed` are all `E`, and `4 * cfg.n_embed` is `4*E`. A name not in the legend prints as written (`[..., hidden]`). A letter can be defined from others: `hs = E/nh` prints `E/nh` as `hs`, and `nh*hs` multiplies back to `E`. With its variable too, `hs = head_size = E/nh` (in that order, as a chained assignment reads) also prints `head_size` as `hs` |
+| Layers | `nn.Linear(in, out)` is `Linear([..., in]) -> [..., out]`, `nn.Embedding(num, dim)` is `([...]) -> [..., dim]`, norms, dropouts and activations (`LayerNorm`, `Dropout`, `ReLU`, `GELU`, ...) keep the shape. The type prints the signature (`reveal_type`, errors); a call matches the argument against it: `lm_head(x)` with `x: [B, T, E]` is `[B, T, V]`. A subclass without its own `forward` (`class ResidualProj(nn.Linear)`) keeps it. `nn.Sequential` passes the shape through each layer, `nn.ModuleList` gives each module its own and remembers how many (`ModuleList[nh * Head]`) |
+| Hover | every module, built-in or your own, shows its class with what calling it does: `lm_head: Linear(input: Tensor[..., E]) -> Tensor[..., V]`, `model: GPT(idx: Tensor[B, T]) -> Tensor[B, T, V]`; in a call (also an attribute, `self.attn(x)`) the return is that call's result. A `Sequential` lists its layers one per line, a `ModuleList` shows `ModuleList[nh * Head(x: Tensor[B, T, E]) -> Tensor[B, T, hs]]`. A union of modules (a factory picking one) shows one call when they agree, `(FlashAttention \| TorchMHA)(x: ...) -> ...` (without parameter names when those differ), one line per module otherwise; calling it keeps the shape they agree on |
 | Signature comments | for any other callable: `self.f = SomeModule(...)  # ([..., E]) -> [..., 2*E]`; several inputs and outputs `([B, T], [B]) -> [B], [T]`; `# each (...) -> ...` on a `ModuleList`. In a call, names bind to the argument's dims (`E` against `n_embed` is just another name), `...` takes the rest, numbers must agree; a call that doesn't fit gets no shape. A comment wins over the inferred signature |
 | Sizes | `torch.zeros/ones/empty/rand/randn(B, T)` (or a tuple or list), `torch.full((B, T), v)`, `torch.randint(high, (B, T))`, `torch.arange(T)` and `arange(1, T + 1)` (`[T]`; with a step, no shape), `torch.linspace(a, b, n)`, `torch.eye(n)`, `torch.randperm(n)` |
-| einops `rearrange` | the pattern's names take the input's dims, whatever their case: `"b t (three e) -> three b t e"` with `three=3` on `[B, T, 3*E]` is `[3, B, T, E]`. A group works out its one unknown part (`(nh hs)` on `E` with `nh=...` gives `E/nh`), groups on the right multiply (`2*2*C` is `4*C`, `nh*(E/nh)` is `E`); `...`, `()` and `1` work |
+| einops `rearrange` | the pattern's names take the input's dims, whatever their case: `"b t (three e) -> three b t e"` with `three=3` on `[B, T, 3*E]` is `[3, B, T, E]`. A group works out its one unknown part, cancelling what it can (`(nh hs)` on `E` with `nh=...` gives `E/nh`; `(three nh hs)` on `3*E` gives the same), groups on the right multiply (`2*2*C` is `4*C`, `nh*(E/nh)` is `E`); `...`, `()` and `1` work |
+| Joining many | `torch.cat` / `torch.stack` over a comprehension count what's iterated (a tensor's rows, `range(n)`, a `ModuleList`): `torch.cat([h(x) for h in self.heads], dim=-1)` of `nh` heads of `[B, T, hs]` is `[B, T, nh*hs]`, which the legend makes `E` |
 
 Not yet: conv and attention layers (`nn.Conv2d`, `nn.MultiheadAttention`), einops' `repeat`/`reduce`, hovering a
 legend letter to see its line.

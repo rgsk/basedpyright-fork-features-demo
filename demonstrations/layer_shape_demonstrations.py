@@ -9,13 +9,21 @@ from. This file shows where the shapes come from in a model, with almost no comm
     - tensors made from sizes: torch.zeros(batch_size, n), torch.randint(V, (batch_size,)),
       torch.arange(block_size), torch.full, torch.eye
     - einops.rearrange: the pattern's names take the input's dims
+    - nn.ModuleList counts its modules (ModuleList[nh * Head]), so torch.cat over them can
+      add the heads back up: nh heads of [B, T, hs] are [B, T, E]
+    - a factory returning one of several modules keeps the shape they agree on
     - slices with names are honest: xs[i : i + batch_size] is at most B rows, [≤B, ...]
     - return shapes: `# [?]` after a return, after the signature, or in an `out:` line
 
 The letters come from the legend below: a `dims:` section in the module docstring, one letter
 per line, `letter = variable   description`. A size written with the variable prints as the
 letter, matched by the last name (cfg.n_embed, self.n_embed and n_embed are all E). A letter
-can also be defined from others (hs = E/nh): E/nh then prints as hs, and nh*hs is E again.
+can also be defined from others (hs = E/nh): E/nh then prints as hs, and nh*hs is E again. With
+a variable too, `hs = head_size = E/nh` (as a chained assignment reads), head_size prints as hs.
+
+Hovering a module shows its class with what calling it does, built-in or your own:
+`lm_head: Linear(input: Tensor[..., E]) -> Tensor[..., V]`, and in a call the call's result:
+`lm_head(x)` shows `-> Tensor[B, T, V]`. reveal_type prints the type: Linear([..., E]) -> [..., V].
 
 dims:
     B = batch_size   batch size
@@ -23,7 +31,7 @@ dims:
     E = n_embed      embedding size
     V = vocab_size   tokens in the vocabulary
     nh = n_head      attention heads
-    hs = E/nh        head size
+    hs = head_size = E/nh   head size
 
 Each reveal_type(...) shows the checker's result as a note in the editor (and prints the runtime
 type when run).
@@ -108,11 +116,53 @@ class Attention(nn.Module):
         reveal_type(out)  # Tensor[B, nh, T, hs]
         out = rearrange(out, 'b nh t hs -> b t (nh hs)')
         reveal_type(out)  # Tensor[B, T, E]   (nh*hs is E again)
+        # One pattern for both splits: 3*E over three=3 and nh leaves E/nh, again hs.
+        q2, _, _ = rearrange(
+            self.qkv(x), 'b t (three nh hs) -> three b nh t hs', three=3, nh=self.n_head
+        )
+        reveal_type(q2)  # Tensor[B, nh, T, hs]
         return self.proj(out)  # [?]
 
 
 attn = Attention(cfg)
 reveal_type(attn(x))  # Tensor[B, T, E]
+
+
+# %% 🆕 ModuleList counts its modules; torch.cat over them adds them up
+class Head(nn.Module):
+    def __init__(self, n_embed: int, head_size: int):
+        super().__init__()
+        self.query = nn.Linear(n_embed, head_size, bias=False)
+
+    def forward(self, x: Tensor) -> Tensor:
+        # x: [B, T, E]
+        return self.query(x)  # [?]
+
+
+class MultiHead(nn.Module):
+    def __init__(self, cfg: Config):
+        super().__init__()
+        head_size = cfg.n_embed // cfg.n_head
+        self.heads = nn.ModuleList([Head(cfg.n_embed, head_size) for _ in range(cfg.n_head)])
+        reveal_type(self.heads)  # ModuleList[nh * Head]   (stock: ModuleList)
+        # Hover: heads: ModuleList[nh * Head(x: Tensor[B, T, E]) -> Tensor[B, T, hs]]
+
+    def forward(self, x: Tensor) -> Tensor:
+        # x: [B, T, E]
+        out = torch.cat([h(x) for h in self.heads], dim=-1)
+        reveal_type(out)  # Tensor[B, T, E]   (nh heads of [B, T, hs]: nh*hs is E)
+        return out
+
+
+# %% 🆕 A factory's union of modules keeps the shape they agree on
+def make_mixer(kind: str, cfg: Config):
+    return Attention(cfg) if kind == 'attention' else MultiHead(cfg)
+
+
+mixer = make_mixer('attention', cfg)
+reveal_type(mixer)  # Attention | MultiHead
+reveal_type(mixer(x))  # Tensor[B, T, E]   (both forwards give it)
+# Hover: mixer: (Attention | MultiHead)(x: Tensor[B, T, E]) -> Tensor[B, T, E]
 
 
 # %% 🆕 Slices with names: at most their length
@@ -150,6 +200,8 @@ reveal_type(scaled(torch.zeros(2, 3)))  # Tensor[N, M]
 print(
     lm_head(x).shape,
     attn(x).shape,
+    MultiHead(cfg)(x).shape,
+    mixer(x).shape,
     mlp(x).shape,
     project(torch.zeros(2, 4), torch.zeros(4, 3)).shape,
 )
