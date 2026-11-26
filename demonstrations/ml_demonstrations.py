@@ -35,7 +35,7 @@ x = torch.randn(5, 4)
 
 # %% 🆕 Calling a module goes through its forward
 layer = nn.Linear(4, 8)
-reveal_type(layer(x))  # Tensor   (stock: Any)
+reveal_type(layer(x))  # Tensor[5, 8]   (stock: Any)
 reveal_type(layer(x).shape)  # Size
 # Hover on `layer` in `layer(x)`: def layer(input: Tensor) -> Tensor   (stock: -> Any)
 
@@ -55,10 +55,15 @@ reveal_type(block(x, scale=2.0)[0])  # Tensor
 
 # %% 🆕 Sequential remembers its modules, and a call runs through each of them
 mlp = nn.Sequential(nn.Linear(4, 16), nn.GELU(), nn.Linear(16, 4))
-reveal_type(mlp)  # Sequential[Linear, GELU, Linear]   (stock: Sequential)
-reveal_type(mlp(x))  # Tensor   (stock: Any)
+reveal_type(mlp)  # (stock: Sequential)
+# Sequential[
+#     Linear([..., 4]) -> [..., 16],   (layers show their signatures)
+#     GELU([...]) -> [...],
+#     Linear([..., 16]) -> [..., 4],
+# ]
+reveal_type(mlp(x))  # Tensor[5, 4]   (stock: Any)
 reveal_type(nn.Sequential(mlp, Block(4))(x))  # tuple[Tensor, float]: nested, and your own modules
-reveal_type(mlp.to('cpu').train())  # Sequential[Linear, GELU, Linear]: .to(), .train() keep it
+reveal_type(mlp.to('cpu').train())  # the same Sequential[...]: .to(), .train() keep it
 # Hover on `mlp` in `mlp(x)`: def mlp(input: Tensor) -> Tensor (what the first module takes,
 # what the chain returns)
 
@@ -82,12 +87,23 @@ reveal_type([b(x)[0] for b in blocks])  # list[Tensor]
 
 # %% 🆕 ModuleDict built from a dict with literal keys remembers each key's module type
 core = nn.ModuleDict(dict(tau=nn.Linear(1, 4), pos=nn.Embedding(3, 4), act=nn.ReLU()))
-reveal_type(core)  # ModuleDict[{'tau': Linear, 'pos': Embedding, 'act': ReLU}]
-reveal_type(core['tau'])  # Linear   (stock: Module)
+reveal_type(core)
+# ModuleDict[{
+#     'tau': Linear([..., 1]) -> [..., 4],
+#     'pos': Embedding([...]) -> [..., 4],
+#     'act': ReLU([...]) -> [...],
+# }]
+reveal_type(core['tau'])  # Linear([..., 1]) -> [..., 4]   (stock: Module)
 reveal_type(core['pos'].weight)  # Tensor
-reveal_type(core.to('cpu')['act'])  # ReLU: methods that return self keep the keys
+reveal_type(core.to('cpu')['act'])  # ReLU([...]) -> [...]: methods that return self keep the keys
 core.update(dict(out=nn.Linear(4, 2)))  # update() with known keys adds them, as |= would
-reveal_type(core)  # ModuleDict[{'tau': Linear, 'pos': Embedding, 'act': ReLU, 'out': Linear}]
+reveal_type(core)
+# ModuleDict[{
+#     'tau': Linear([..., 1]) -> [..., 4],
+#     'pos': Embedding([...]) -> [..., 4],
+#     'act': ReLU([...]) -> [...],
+#     'out': Linear([..., 4]) -> [..., 2],
+# }]
 
 
 # %% 🆕 Inside a model: built in __init__, typed in forward (no `list[Block]` annotation needed)
@@ -99,7 +115,12 @@ class Model(nn.Module):
 
     def forward(self, x: Tensor, tau: Tensor) -> Tensor:
         reveal_type(self.blocks)  # ModuleList[Block]
-        reveal_type(self.time_in)  # Sequential[Linear, SiLU, Linear]
+        reveal_type(self.time_in)
+        # Sequential[
+        #     Linear([..., 1]) -> [..., 4],
+        #     SiLU([...]) -> [...],
+        #     Linear([..., 4]) -> [..., 4],
+        # ]
         x = x + self.time_in(tau[:, None])
         for block in self.blocks:
             x, _ = block(x)
@@ -125,12 +146,14 @@ def make_heads() -> nn.ModuleDict:
     return heads
 
 
-reveal_type(make_backbone())  # Sequential[Conv2d, ReLU, Conv2d]   (stock: Sequential)
+reveal_type(make_backbone())  # (stock: Sequential)
+# Sequential[Conv2d, ReLU([...]) -> [...], Conv2d]
 grid = make_backbone()(torch.rand(2, 3, 32, 32))
 reveal_type(grid)  # Tensor   (stock: Any)
 reveal_type(make_blocks(2))  # ModuleList[Block]
-reveal_type(make_heads())  # ModuleDict[{'tau': Linear, 'act': ReLU}]   (stock: ModuleDict)
-reveal_type(make_heads()['act'])  # ReLU   (stock: Module)
+reveal_type(make_heads())  # (stock: ModuleDict)
+# ModuleDict[{'tau': Linear([..., 1]) -> [..., 4], 'act': ReLU([...]) -> [...]}]
+reveal_type(make_heads()['act'])  # ReLU([...]) -> [...]   (stock: Module)
 
 
 # Bodies that build different ones, or ones the checker can't see, keep the annotation.
@@ -148,8 +171,8 @@ reveal_type(head_size**-0.5)  # float   (stock: Any)
 reveal_type(32**0.5)  # float
 reveal_type(pow(2.0, 0.5))  # float
 scores = q @ k.transpose(-1, -2) * head_size**-0.5
-reveal_type(scores)  # Tensor   (stock: Any: Tensor * Any is Any)
-reveal_type(scores.softmax(-1))  # Tensor
+reveal_type(scores)  # Tensor[2, 3, 3]   (stock: Any: Tensor * Any is Any)
+reveal_type(scores.softmax(-1))  # Tensor[2, 3, 3]
 reveal_type(math.sqrt(32))  # float: the usual workaround, no longer needed
 
 # Literal numbers that make a complex number give complex, as at runtime.

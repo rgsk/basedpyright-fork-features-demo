@@ -250,7 +250,7 @@ redundant = lens_logits[0].exp()  # [B, T, V]
 reveal_type(redundant)  # Tensor[B, T, V]
 
 # %% Not a shape (on purpose)
-noise = torch.rand(B, T)  # -> [0, 1)
+noise = torch.rand(*q.shape[:2])  # -> [0, 1)
 reveal_type(noise)  # Tensor   (the comment doesn't start with [: a value range, not a shape)
 
 n_layers = len(logits)  # [C]

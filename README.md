@@ -1,6 +1,6 @@
 # basedpyright-fork-features-demo
 
-*Last updated: 2026-11-26 (fork `dev` at 6bf8c6152).*
+*Last updated: 2026-11-26 (fork `dev` at aa972cf16).*
 
 Docs and demonstrations for a basedpyright fork, [rgsk/basedpyright (branch `dev`)](https://github.com/rgsk/basedpyright/tree/dev),
 that gives each key of a dict or a
@@ -8,8 +8,9 @@ that gives each key of a dict or a
 does the same for the attributes of a `types.SimpleNamespace`. It also keeps PyTorch code typed: calling a module,
 `nn.Sequential`, `nn.ModuleList` and `float ** float` no longer give `Any`, and neither do the axes of matplotlib's
 `plt.subplots(n, m)`. A tensor's shape comment (`x = f()  # [B T E]`) shows on hover as `Tensor[B T E]`, and shapes
-are worked out from there (`x[-1]`, `x.sum(-1)`, `a == b`, `rows[:, 1:]`, your own functions and modules), so most
-lines need no comment.
+are worked out from there (`x[-1]`, `x.sum(-1)`, `a == b`, `rows[:, 1:]`, your own functions and modules), and from
+where tensors come from: layers (`nn.Linear(n_embed, vocab_size)` maps `[B, T, E]` to `[B, T, V]`), sizes
+(`torch.zeros(batch_size, n)`) and einops patterns. So most lines need no comment.
 It also fixes a stock bug: VS Code showed no errors in notebooks (`.ipynb`), because the server answered every cell's
 diagnostics request with an empty list.
 
@@ -24,6 +25,7 @@ diagnostics request with an empty list.
 | [simplenamespace_demonstrations.py](demonstrations/simplenamespace_demonstrations.py) | `SimpleNamespace` remembers its attributes; typos are errors; fits Protocols | 6 |
 | [ml_demonstrations.py](demonstrations/ml_demonstrations.py) | PyTorch: module calls, `Sequential`, `ModuleList`, `ModuleDict`, `float ** float` | 5 |
 | [shape_demonstrations.py](demonstrations/shape_demonstrations.py) | PyTorch: a shape comment (`# [B T E]`) shows on hover as `Tensor[B T E]`; shapes worked out from operations, functions and module calls | 0 |
+| [layer_shape_demonstrations.py](demonstrations/layer_shape_demonstrations.py) | PyTorch: shapes from layers (`nn.Linear`, `nn.Embedding`, `nn.Sequential`), sizes, einops and slices, with a `dims:` legend in the docstring; return shapes | 0 |
 | [matplotlib_demonstrations.ipynb](demonstrations/matplotlib_demonstrations.ipynb) | matplotlib: the axes of `plt.subplots(n, m)` are `Axes`, not `Any` (a notebook, with its plots) | 2 |
 
 Each `reveal_type(...)` line has the checker's result in a comment, each intended error is marked, and every file
@@ -124,7 +126,7 @@ q @ k.transpose(-1, -2) * head_size**-0.5   # Tensor   (stock: Any)
 | Feature | Example | Section in `ml_demonstrations.py` |
 |---|---|---|
 | Calling a module uses its `forward` | `Linear(3, 4)(x)` is `Tensor`; your own `forward`'s parameters and return type are checked and used; hover on `layer` in `layer(x)` shows `def layer(input: Tensor) -> Tensor`. A class with its own `__call__` keeps it; a module without its own `forward` stays `Any` | Calling a module |
-| `Sequential` remembers its modules | `Sequential[Linear, GELU, Linear]`; a call passes the argument through each module's call in turn (nested `Sequential`s and your own modules too); hover shows the first module's parameters and the chain's return type. If a module can't take what the one before returns, it's `Unknown`, as today. Built from a list (`nn.Sequential(*layers)`, or a plain `-> nn.Sequential`), the modules can't be seen, so a call gives back the argument's type: `Tensor` in, `Tensor` out (a guess: wrong only if the last module returns something else, like a `dict`) | Sequential remembers its modules |
+| `Sequential` remembers its modules | `Sequential[Linear, GELU, Linear]` (shortened: each built-in layer also prints its signature, `Linear([..., 4]) -> [..., 16]`, see [shapes from layers](#pytorch-shapes-from-layers-sizes-and-einops)); a call passes the argument through each module's call in turn (nested `Sequential`s and your own modules too); hover shows the first module's parameters and the chain's return type. If a module can't take what the one before returns, it's `Unknown`, as today. Built from a list (`nn.Sequential(*layers)`, or a plain `-> nn.Sequential`), the modules can't be seen, so a call gives back the argument's type: `Tensor` in, `Tensor` out (a guess: wrong only if the last module returns something else, like a `dict`) | Sequential remembers its modules |
 | `ModuleList` remembers its module type | `ModuleList[Block]`: `for b in blocks`, `blocks[0]`, `zip`/`enumerate`/`list(...)` give `Block`, a slice keeps `ModuleList[Block]`; from `list[nn.Module]` it's `ModuleList[Module]` | ModuleList remembers its module type |
 | Methods that return self keep them | `.to(dev)`, `.cuda()`, `.train()`, ... (declared `-> Self`) | Sequential remembers its modules |
 | Attributes keep them | `self.blocks = nn.ModuleList([...])` in `__init__` is `ModuleList[Block]` in `forward`, so `self.video: list[Block] = nn.ModuleList(...)` (an error anyway: a `ModuleList` isn't a `list`) isn't needed. A `ModuleDict` attribute is still plain (see roadmap.md) | Inside a model |
@@ -152,7 +154,7 @@ core['bdy']    # error: Could not access item in ModuleDict
 | Feature | Example |
 |---|---|
 | Built from a dict | `nn.ModuleDict(dict(k=v, ...))`, `nn.ModuleDict({'k': v, ...})`, or a dict variable that has a shape |
-| Shapes print as types | `ModuleDict[{'tau': Linear, 'body': TransformerEncoder}]` |
+| Shapes print as types | `ModuleDict[{'tau': Linear, 'body': TransformerEncoder}]` (shortened: `Linear` prints with its signature, `Linear([..., 1]) -> [..., D]`) |
 | Methods that return self keep it | `.to(...)`, `.cuda()`, `.cpu()`, `.train()`, `.eval()`, `.requires_grad_()` and chains of them (torch declares them `-> Self`), also `copy.deepcopy(core)` |
 | Typo'd keys are errors | `core['bdy']`; a key that isn't a literal reads as `Module`, as today |
 | `.update()` adds keys | `enc.update(dict(film=nn.Linear(8, 256)))` makes `enc['film']` a `Linear` (its only way to add keys: no `\|=`) |
@@ -224,33 +226,66 @@ as they are, so both `# [C B T V]` and `# [B, T, C, H, W]` work. Text after the 
 | An assignment line | `top = ...  # [B T 1]: the guess at each position` gives `Tensor[B T 1]`; `# []` is a 0-d tensor |
 | Markers: `# [?]` | `top = ...  # [?] the guess` gives no shape of its own: it marks where the editor shows the worked-out one, so the line reads `# [B, T, 1] the guess` and stays current (`?`, not `[]`: typing `[` gets the `]` for free, so only the `?` says a shape was asked for). The fork's server answers `basedpyright.tensorShapes` with each marker's shape; the shape markers in my-vscode-extension (a personal extension) draw them in comment color (inlay hints would need `editor.inlayHints.enabled`, which shows every other hint too) |
 | A statement over several lines | the comment after its closing `)`: `)  # [C B T]` |
-| Several names | `x, y = rows[:, :-1], rows[:, 1:]  # each [B T]` gives both `Tensor[B T]`; `# [B, T+1], [B, T]` gives one shape per name, left to right (nested tuples flattened; a count that doesn't match gives nothing, and so does a bare `[...]`). Both also reach names unpacked from a generator or a list: `q, k, v = (f(t) for t in qkv)  # each [B, nh, T, hs]` |
+| Several names | `x, y = rows[:, :-1], rows[:, 1:]  # each [B T]` gives both `Tensor[B T]`; `# [B, T+1], [B, T]` gives one shape per name, left to right (nested tuples flattened; a count that doesn't match gives nothing, and so does a bare `[...]`). Both also reach names unpacked from a generator or a list: `q, k, v = (f(t) for t in qkv)  # each [B, nh, T, hs]`. A generator's elements keep their shapes without a comment (unlike a list's, nothing can be added later) |
 | Fields | `logits: Tensor  # [C, B, T, V]` in a Protocol or class shows through `lens.logits`; `self.w = nn.Parameter(...)  # [E E]` is `Parameter[E E]` |
-| Parameters | a line `t: [C]` in the docstring, or in a comment at the top of the body (`# t: [C]`, before the first statement), gives `t` its shape, inside the body and in the signature (`(t: Tensor[C]) -> ...`). An unannotated parameter becomes a `Tensor` of that shape (`def forward(self, x, cond=None):` with `# x: [B, T, E]`; a `None` default gives `Tensor[...] \| None`), when the file imports torch. `x: [B, T, C] or [B, T-1, C]` isn't one shape and gives nothing. The shape is the first value's: `idx = torch.cat([idx, nxt], dim=1)  # [B, T+1]` reassigns it |
-| Return shapes | `out: [B, T, V]` (or `returns:`) in the docstring or top comments gives the return value that shape, also `out: x, y each [B, T]` and `out: [B, T+1], [B, T]` for a tuple. Without one, your own function's result keeps the shapes worked out in its body: `return x.to(device), y.to(device)` gives callers `tuple[Tensor[B, T], Tensor[B, T]]`. A `-> Tensor` or `-> tuple[Tensor, Tensor]` annotation bounds the shape instead of erasing it, as for dicts; a generic one (`-> T`) and library functions give a plain `Tensor` |
-| Module calls | `model(x)` runs `forward`, so it has `forward`'s shape: with `out: [B, T, V]` there, `logits = model(x)` is `Tensor[B, T, V]`, and `x = block(x)` in a loop over blocks keeps its shape. Hovering `model` in the call shows `def model(idx: Tensor[B, T]) -> Tensor[B, T, V]`, also when `model` is a parameter. Built-in modules (`nn.Linear`) give a plain `Tensor` |
+| Parameters | a line `t: [C]` in the docstring, or in a comment at the top of the body (`# t: [C]`, before the first statement), gives `t` its shape, inside the body and in the signature (`(t: Tensor[C]) -> ...`). An unannotated parameter becomes a `Tensor` of that shape (`def forward(self, x, cond=None):` with `# x: [B, T, E]`; a `None` default gives `Tensor[...] \| None`), when the file imports torch. `x: [B, T, C] or [B, T-1, C]` isn't one shape and gives nothing. The shape is the first value's: `idx = torch.cat([idx, nxt], dim=1)  # [B, T+1]` reassigns it. In a signature with one parameter per line, a comment at the end of the parameter's line does the same, and wins: `x: Tensor,  # [B, T]` |
+| Return shapes | `out: [B, T, V]` (or `returns:`) in the docstring or top comments gives the return value that shape, also `out: x, y each [B, T]` and `out: [B, T+1], [B, T]` for a tuple. Without one, your own function's result keeps the shapes worked out in its body: `return x.to(device), y.to(device)` gives callers `tuple[Tensor[B, T], Tensor[B, T]]`. A `-> Tensor` or `-> tuple[Tensor, Tensor]` annotation bounds the shape instead of erasing it, as for dicts; a generic one (`-> T`) and library functions give a plain `Tensor`. A comment after the signature's colon (`) -> Tensor:  # [B, T, V]`) wins over an `out:` line; a comment after a `return` (`return x  # [B, T]`) shapes what that return gives. `# [?]` works in all three places: after a `return` it shows that return's shape, after the signature or in `out: [?]` the one all returns agree on (names may come first: `# out: x, y [?]`) |
+| Module calls | `model(x)` runs `forward`, so it has `forward`'s shape: with `out: [B, T, V]` there, `logits = model(x)` is `Tensor[B, T, V]`, and `x = block(x)` in a loop over blocks keeps its shape. Hovering `model` in the call shows `def model(idx: Tensor[B, T]) -> Tensor[B, T, V]`, also when `model` is a parameter. Built-in layers (`nn.Linear`, `nn.Embedding`) have shapes from their arguments: see the next section |
 | The shape travels | copies (`same = logp`), later lines, reassignments (each use shows the shape at that point), globals read in a function, tuples, and dict keys keep it |
 | Ops that keep the shape | `x.exp()`, `x.float()`, `x.log_softmax(-1)`, `x.detach()`, `x.to(...)`, `-x`, `x * 2`, `x += 1`, `torch.exp(x)`, `F.gelu(x)`, `torch.zeros_like(x)` |
-| Indexing | an int drops a dim (`logp[-1]`), `None` adds a 1 (`y[..., None]`), `...` stands for the rest, slices with int bounds work out sizes (`rows[:, :-1]` of `[B, T+1]` is `[B, T]`, `p[1:]` is `[C-1, ...]`). A bound that's a name or an expression (`x[i : i + n]`) gives a plain `Tensor`: the slice is shorter at the end |
+| Indexing | an int drops a dim (`logp[-1]`), `None` adds a 1 (`y[..., None]`), `...` stands for the rest, slices with int bounds work out sizes (`rows[:, :-1]` of `[B, T+1]` is `[B, T]`, `p[1:]` is `[C-1, ...]`). A bound that's a name or an expression gives an at-most size, since the slice is shorter at the end: `xs[i : i + n]` and `xs[:n]` are `[≤n, ...]`, `xs[i:]` is `[≤N, ...]`, `xs[a:b]` is `≤(b-a)`; a negative bound gives a plain `Tensor`. `≤B` broadcast with `B` is `≤B`; `<=B` in a comment reads as `≤B`. Iterating a tensor gives its rows: `for t in qkv` over `[3, B, T, E]` is `[B, T, E]` |
 | Reductions | `x.sum(-1)`, `x.mean((1, 2))`, `x.argmax(-1, keepdim=True)`, `x.sum()` is `Tensor[]`; `F.kl_div(..., reduction="none")` keeps the input's shape, the default reduction gives `Tensor[]` |
 | Broadcasting | two shapes lined up from the right, where a 1 or a missing dim takes the other's: `[C, B, T, 1] == [B, T, 1]` is `[C, B, T, 1]` |
-| Reshaping | `expand(C, -1, -1)` (the new dim is named by the argument's text), `expand_as`, `gather` (the index's shape), `squeeze`, `unsqueeze`, `view`/`reshape` (one `-1` takes what the other sizes leave: `[B, T, V].reshape(B * T, -1)` is `[B*T, V]`; with every size given, the source's shape isn't needed), `flatten` (`B*T`), `transpose`, `permute`, `.T`, `x @ y`, `torch.cat` (sizes add: `1 + (C-1)` is `C`), `torch.stack`, `multinomial(probs, num_samples=1)` (`[B, V]` gives `[B, 1]`). A result whose source has 0 or 1 dims prints with commas |
+| Reshaping | `expand(C, -1, -1)` (the new dim is named by the argument's text), `expand_as`, `gather` (the index's shape), `squeeze`, `unsqueeze`, `view`/`reshape` (one `-1` takes what the other sizes leave: `[B, T, V].reshape(B * T, -1)` is `[B*T, V]`; with every size given, the source's shape isn't needed), `flatten` (`B*T`), `transpose`, `permute`, `.T`, `x @ y`, `torch.cat` (sizes add: `1 + (C-1)` is `C`), `torch.stack` (also over a comprehension: `torch.stack([d[i : i + T] for i in ix])` with `ix` of `[B]` is `[B, ≤T]`), `multinomial(probs, num_samples=1)` (`[B, V]` gives `[B, 1]`), `F.scaled_dot_product_attention` (the query's dims with the value's last). A result whose source has 0 or 1 dims prints with commas. `3E` in a comment means `3*E` |
 | Hovering a call | the method or function name shows the call's shape as its return type: `def argmax(dim: int \| None = None, keepdim: bool = False) -> Tensor[C, B, T, 1]` |
 | Comments you can drop | `reportRedundantShapeComment` (off by default) reports a trailing `# [...]` whose shape the fork works out anyway, spaces vs commas aside, also `each [...]` and `[...], [...]` on a tuple. For a one-off check without touching the config: `basedpyright --rule reportRedundantShapeComment=information src/` (the fork's `--rule <name>=<level>` works for any rule). In the editor, `rgsk: Toggle Redundant Shape Comments` (my-vscode-extension) strikes them through, from the fork's `basedpyright.redundantShapeComments` command, whatever the project's config says |
 
 A comment on the line wins over a worked-out shape. Anything not worked out gives a plain `Tensor`: a mask or tensor
 index (`x[x > 0]`), two shapes that don't broadcast, a `-1` whose size can't be worked out (`view(-1, 7)` of
-`[B, T, V]`), and the result of a generic or library function (einops' `rearrange` returns its argument's type, not its
-shape).
+`[B, T, V]`), and the result of a generic or library function the fork has no rule for.
 Nothing is checked against shapes, so a shape never makes an assignment or a call fail. Branches or a loop that
 disagree on a shape give a plain `Tensor`. Lists and sets drop shapes, since they can later hold tensors of other
 shapes. A comment that doesn't start with a bracket isn't a
 shape (`# -> [0, 1]` is a value range), only tensors (`torch.Tensor` and subclasses) take one, and a declared type
-wins (`w: Tensor = logits` is a plain `Tensor`). Not yet: own-line comments in the middle of a body, comments on a
-`def` line, attribute targets in a tuple (`self.a, self.b = ...  # each [...]`), einops patterns, `np.ndarray`, and
-built-in modules' shapes (`nn.Linear(E, V)(x)`).
+wins (`w: Tensor = logits` is a plain `Tensor`). Not yet: own-line comments in the middle of a body, attribute targets in a
+tuple (`self.a, self.b = ...  # each [...]`), einops' `repeat`/`reduce`/`einsum`, `np.ndarray`, conv layers, and a
+warning when a written shape disagrees with the worked-out one.
 `Tensor[B T]` is display only, not valid in annotations. The fork code is one file (`tensorShapes.ts`) plus the
 parser reading the comment and a hover hook.
+
+## PyTorch: shapes from layers, sizes and einops
+
+Most shapes in a model start at a layer or a size, so the fork works those out too
+([layer_shape_demonstrations.py](demonstrations/layer_shape_demonstrations.py)):
+
+```python
+"""Mini GPT.
+
+dims:
+    B = batch_size   batch size
+    T = block_size   context length
+    E = n_embed      embedding size
+    V = vocab_size   tokens in the vocabulary
+    nh = n_head      attention heads
+    hs = E/nh        head size
+"""
+self.lm_head = nn.Linear(cfg.n_embed, cfg.vocab_size)    # Linear([..., E]) -> [..., V]   (stock: Linear)
+x = self.tok(idx)                                        # Tensor[B, T, E]   (idx: [B, T])
+q, k, v = (rearrange(t, "b t (nh hs) -> b nh t hs", nh=self.n_head) for t in qkv)   # each Tensor[B, nh, T, hs]
+ix = torch.randint(len(d) - block_size, (batch_size,))   # Tensor[B]
+chunk = xs[i : i + batch_size]                           # Tensor[≤B, T]   (the last chunk is shorter)
+```
+
+| Feature | Example |
+|---|---|
+| The `dims:` legend | a `dims:` section in the module docstring, one indented line per letter: `E = n_embed   embedding size` (or `B  batch size`, a letter with no variable, for the reader). A size written with the variable prints as the letter, matched by the last name: `cfg.n_embed`, `self.n_embed` and `n_embed` are all `E`, and `4 * cfg.n_embed` is `4*E`. A name not in the legend prints as written (`[..., hidden]`). A letter can be defined from others: `hs = E/nh` prints `E/nh` as `hs`, and `nh*hs` multiplies back to `E` |
+| Layers | `nn.Linear(in, out)` is `Linear([..., in]) -> [..., out]`, `nn.Embedding(num, dim)` is `([...]) -> [..., dim]`, norms, dropouts and activations (`LayerNorm`, `Dropout`, `ReLU`, `GELU`, ...) keep the shape. Hover shows the signature; a call matches the argument against it: `lm_head(x)` with `x: [B, T, E]` is `[B, T, V]`. A subclass without its own `forward` (`class ResidualProj(nn.Linear)`) keeps it. `nn.Sequential` passes the shape through each layer (hover lists them one per line), `nn.ModuleList` gives each module its own |
+| Signature comments | for any other callable: `self.f = SomeModule(...)  # ([..., E]) -> [..., 2*E]`; several inputs and outputs `([B, T], [B]) -> [B], [T]`; `# each (...) -> ...` on a `ModuleList`. In a call, names bind to the argument's dims (`E` against `n_embed` is just another name), `...` takes the rest, numbers must agree; a call that doesn't fit gets no shape. A comment wins over the inferred signature |
+| Sizes | `torch.zeros/ones/empty/rand/randn(B, T)` (or a tuple or list), `torch.full((B, T), v)`, `torch.randint(high, (B, T))`, `torch.arange(T)` and `arange(1, T + 1)` (`[T]`; with a step, no shape), `torch.linspace(a, b, n)`, `torch.eye(n)`, `torch.randperm(n)` |
+| einops `rearrange` | the pattern's names take the input's dims, whatever their case: `"b t (three e) -> three b t e"` with `three=3` on `[B, T, 3*E]` is `[3, B, T, E]`. A group works out its one unknown part (`(nh hs)` on `E` with `nh=...` gives `E/nh`), groups on the right multiply (`2*2*C` is `4*C`, `nh*(E/nh)` is `E`); `...`, `()` and `1` work |
+
+Not yet: conv and attention layers (`nn.Conv2d`, `nn.MultiheadAttention`), einops' `repeat`/`reduce`, hovering a
+legend letter to see its line.
 
 ## types.SimpleNamespace: the attributes the checker has seen
 
