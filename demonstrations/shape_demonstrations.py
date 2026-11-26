@@ -45,8 +45,10 @@ Each reveal_type(...) shows the checker's result as a note in the editor (and pr
 type when run).
 """
 
+from types import SimpleNamespace
 from typing import Protocol, reveal_type
 
+import numpy as np
 import torch
 from torch import Tensor, nn
 
@@ -193,14 +195,15 @@ reveal_type(out_logits.reshape(B * T, -1))  # Tensor[B*T, V]   (a -1 takes what'
 nxt = torch.multinomial(out_logits[:, -1].softmax(-1), num_samples=1)
 reveal_type(nxt)  # Tensor long[B, 1]
 
-# %% 🆕 Containers: tuples and dict keys keep shapes, lists and sets drop them
+# %% 🆕 Containers: tuples, dict keys, and lists of one shape keep shapes
 pair = (logits, x)
 reveal_type(pair)  # tuple[Tensor[C B T V], Tensor[(B*T) E]]
 heads = {'logits': logits, 'x': x}
 reveal_type(heads)  # dict[{'logits': Tensor[C B T V], 'x': Tensor[(B*T) E]}]
-xs = [logits]
-xs.append(x)  # a list can hold other shapes later, so its element type has none
-reveal_type(xs)  # list[Tensor]
+xs = [logits, logits]  # a list's element type is fixed by its first contents, shapes too
+reveal_type(xs)  # list[Tensor[C B T V]]
+reveal_type(xs + [x])  # list[Tensor]   (+ or += with another shape drops it)
+reveal_type([logits, x])  # list[Tensor]   (different shapes: none)
 
 # %% 🆕 Worked out from operations: my_logit_lens.py with only the comments it still needs
 lens_logits = torch.randn(C, B, T, V)  # [C, B, T, V]
@@ -277,6 +280,54 @@ def dtype_lines(ids):
 as_float = tokens  # float[B, T]
 reveal_type(as_float)  # Tensor[B, T]   (a written dtype wins; `float` clears it)
 
+# %% 🆕 Declared lists and dicts: `# each [shape]` shapes their elements
+class Cache(Protocol):
+    embed: Tensor  # [B, T, E]
+    attn: list[Tensor]  # each [B, T, E]
+    ffn: list[Tensor]  # each [B, T, E]
+
+
+def decompose(cache: Cache):
+    reveal_type(cache.attn[0])  # Tensor[B, T, E]   (stock: Tensor)
+    parts = [cache.embed]
+    for a, f in zip(cache.attn, cache.ffn, strict=True):
+        reveal_type(a)  # Tensor[B, T, E]
+        parts += [a, f]
+    reveal_type(parts)  # list[Tensor[B, T, E]]
+    # A comment at the end of an argument's line shapes that argument, so a namespace's or
+    # dict's entry keeps it.
+    return SimpleNamespace(
+        stack=torch.stack(parts),  # [C, B, T, E]
+    )
+
+
+def acts_of(n: int):
+    acts: dict[str, Tensor] = {}  # each [B, T, E]   (a dict's values)
+    reveal_type(acts['embed'])  # Tensor[B, T, E]
+    reveal_type(acts.get('final'))  # Tensor[B, T, E] | None
+    return [acts[f'attn{i}'] for i in range(n)]
+
+
+def write_norms(cache: Cache):
+    stack = decompose(cache).stack
+    reveal_type(stack)  # Tensor[C, B, T, E]
+    # norm reduces like sum, its dim second (p comes first).
+    reveal_type(stack[:, 0, -1].norm(dim=-1))  # Tensor[C]
+    # Hovering the [ or ] of a subscript shows `(index) Tensor[C, B, T, E][:, 0, -1] -> Tensor[C, E]`,
+    # hovering an operator `(operator) Tensor[C, E] * Tensor[C, E] -> Tensor[C, E]`.
+    return stack[:, 0, -1] * stack[:, 0, -1]
+
+
+# %% 🆕 numpy arrays take shapes too: ndarray int64[n, T+1]
+def val_rows(n: int, T: int = 512):
+    val = np.zeros(n * (T + 1) + 7, dtype=np.uint16)  # a token file, np.fromfile(...) in practice
+    rows = val[: n * (T + 1)].astype(np.int64).reshape(n, T + 1)
+    reveal_type(rows)  # ndarray int64[n, T+1]   (stock: ndarray[tuple[int, int], dtype[signedinteger[_64Bit]]])
+    reveal_type(rows.T)  # ndarray int64[T+1, n]
+    reveal_type(torch.from_numpy(rows))  # Tensor long[n, T+1]   (int64 is torch's long)
+    return torch.from_numpy(rows)  # [?]
+
+
 # %% Not a shape (on purpose)
 noise = torch.rand(*q.shape[:2])  # -> [0, 1)
 reveal_type(noise)  # Tensor   (the comment doesn't start with [: a value range, not a shape)
@@ -291,3 +342,4 @@ reveal_type(w)  # Tensor   (a declared type wins over the value's shape, as with
 per_layer(torch.rand(3), ['embed', 'attn0', 'ffn0'])
 
 print(agree.shape, inp.shape, per_layer(agree, ['embed', 'attn0', 'ffn0']))
+print(val_rows(2, T=4).shape)
