@@ -15,25 +15,30 @@ from. This file shows where the shapes come from in a model, with almost no comm
     - slices with names are honest: xs[i : i + batch_size] is at most B rows, [≤B, ...]
     - buffers: self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size)))
       makes self.tril a Tensor[T, T]
+    - parameters: nn.Linear(n_embed, vocab_size).weight is Tensor[V, E] ([out, in], as torch
+      stores it), .bias [V]; nn.Embedding's weight, a norm's weight and bias too
+    - properties: a `-> Tensor` property shows the shape its body gives, as a call does
     - return shapes: `# [?]` after a return, after the signature, or in an `out:` line
 
-The letters come from the legend below: a `dims:` section in the module docstring, one letter
-per line, `letter = variable   description`. A size written with the variable prints as the
-letter, matched by the last name (cfg.n_embed, self.n_embed and n_embed are all E). A letter
-can also be defined from others (hs = E/nh): E/nh then prints as hs, and nh*hs is E again. With
-a variable too, `hs = head_size = E/nh` (as a chained assignment reads), head_size prints as hs.
+The letters come from the legend below: a `dims:` section in the module docstring, one TOML
+entry per line, `letter = "variable"  # description`. A size written with the variable prints as
+the letter, matched by the last name (cfg.n_embed, self.n_embed and n_embed are all E). A letter
+can also be defined from others (hs = "E/nh"): E/nh then prints as hs, and nh*hs is E again.
+With a variable too, `hs = "head_size = E/nh"` (as a chained assignment reads), head_size prints
+as hs. The same lines in `[tool.basedpyright.dims]` (pyproject.toml) give every file in the
+project the letters; a docstring's entries win over those.
 
 Hovering a module shows its class with what calling it does, built-in or your own:
 `lm_head: Linear(input: Tensor[..., E]) -> Tensor[..., V]`, and in a call the call's result:
 `lm_head(x)` shows `-> Tensor[B, T, V]`. reveal_type prints the type: Linear([..., E]) -> [..., V].
 
 dims:
-    B = batch_size   batch size
-    T = block_size   context length
-    E = n_embed      embedding size
-    V = vocab_size   tokens in the vocabulary
-    nh = n_head      attention heads
-    hs = head_size = E/nh   head size
+B = "batch_size"  # batch size
+T = "block_size"  # context length
+E = "n_embed"  # embedding size
+V = "vocab_size"  # tokens in the vocabulary
+nh = "n_head"  # attention heads
+hs = "head_size = E/nh"  # head size
 
 Each reveal_type(...) shows the checker's result as a note in the editor (and prints the runtime
 type when run).
@@ -193,6 +198,31 @@ class CausalMask(nn.Module):
         return scores.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
 
 
+# %% 🆕 Parameters: a layer's weight and bias take their shapes from its arguments
+reveal_type(lm_head.weight)  # Tensor[V, E]   (nn.Linear stores [out, in]; stock: Tensor)
+reveal_type(lm_head.weight.T)  # Tensor[E, V]
+reveal_type(tok.weight)  # Tensor[V, E]   (nn.Embedding: [num, dim])
+reveal_type(nn.LayerNorm(cfg.n_embed).weight)  # Parameter[E]
+reveal_type(nn.Linear(cfg.n_embed, 4 * cfg.n_embed).bias)  # Parameter[4*E]
+reveal_type(ResidualProj(cfg.n_embed, cfg.n_embed).weight)  # Tensor[E, E]
+
+
+# %% 🆕 Properties: a `-> Tensor` property shows the shape its body gives
+class Unembed(nn.Module):
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.unembed = nn.Linear(cfg.n_embed, cfg.vocab_size, bias=False)
+
+    @property
+    def W_U(self) -> Tensor:
+        """The unembedding as TransformerLens shapes it: resid @ W_U is the logits."""
+        return self.unembed.weight.T  # [?]
+
+
+reveal_type(Unembed(cfg).W_U)  # Tensor[E, V]   (before: Tensor, the annotation's)
+reveal_type(x @ Unembed(cfg).W_U)  # Tensor[B, T, V]
+
+
 # %% 🆕 Return shapes: `# [?]` after the return, after the signature, or in an `out:` line
 # With my-vscode-extension's shape markers, each `?` is shown as the worked-out shape:
 # `return x @ w  # [B, V]`, `) -> Tensor:  # [B, V]`, `# out: [B, V]`. A written shape there
@@ -221,4 +251,5 @@ print(
     mlp(x).shape,
     CausalMask(8)(torch.zeros(2, 8, 8)).shape,
     project(torch.zeros(2, 4), torch.zeros(4, 3)).shape,
+    Unembed(cfg).W_U.shape,
 )

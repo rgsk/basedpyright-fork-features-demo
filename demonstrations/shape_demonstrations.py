@@ -260,6 +260,13 @@ reveal_type(guess2)  # Tensor long[B, T, 1]
 redundant = lens_logits[0].exp()  # [B, T, V]
 reveal_type(redundant)  # Tensor[B, T, V]
 
+
+# A `return` line's comment is checked too: the fork works out [B, T] for x.exp().
+def exp_of(x: Tensor) -> Tensor:
+    # x: [B, T]
+    return x.exp()  # [B, T]
+
+
 # %% 🆕 Dtypes: a tensor that isn't a float says so before its shape
 # Masks are bool, indices long: from comparisons, argmax, randint, an int arange, torch.tensor of
 # ints, dtype=torch.bool, x.long(), x.to(torch.bool). Floats show no dtype, as before; so does a
