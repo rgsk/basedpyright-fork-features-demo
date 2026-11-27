@@ -9,13 +9,14 @@ Stock basedpyright ignores the comment, so hovering logp, three lines later, say
 The rule:
     A comment that starts with a bracket, after an assignment or a variable annotation,
     gives the tensors on that line a shape: the text inside the brackets, kept as written
-    (spaces or commas, C-1, (B*T), B=4). On a tuple target, `# [B T]` gives every name
-    the shape and `# [B, T+1], [B, T]` one shape per name, also when unpacking a generator
-    or a list. Containers are written as Python writes them: `[[B, T]]` a list of [B, T]
-    (`L * [[B, T]]` with a count), `{str: [B, T]}` a dict's values, `([B], [T])` a tuple,
-    `([B, T], ...)` a tuple of any length. A line `name: [shape]` in a function's docstring,
-    or in a comment at the top of its body, gives a parameter its shape (an unannotated one
-    becomes a Tensor), and `out: [shape]` (or `out: x, y [B, T]`) gives its return value one.
+    (spaces or commas, C-1, (B*T), B=4). On a tuple (several names, a returned tuple),
+    `# each [B T]` gives every element the shape and `# [B, T+1], [B, T]` one shape per
+    element, also when unpacking a generator or a list; a plain `# [B T]` there gives none.
+    Containers are written as Python writes them: `[[B, T]]` a list of [B, T]
+    (`L * [[B, T]]` with a count), `{str: [B, T]}` a dict's values, `([B], [T])` a tuple
+    inside one of them. A line `name: [shape]` in a function's docstring, or in a comment at
+    the top of its body, gives a parameter its shape (an unannotated one becomes a Tensor),
+    and `out: [shape]` (or `out: x, y each [B, T]`) gives its return value one.
 
 The shape travels with the type: copies, later reads, globals read in a function, attributes,
 tuples and dict keys keep it.
@@ -89,8 +90,8 @@ x = torch.randn(B, T, 16)  # [B T E]
 x = x.reshape(B * T, 16)  # [(B*T) E]
 reveal_type(x)  # Tensor[(B*T) E]
 
-# %% 🆕 Several names on one line: one shape for all, or one per name
-inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # [C B T-1 V]
+# %% 🆕 Several names on one line: `each` shape for all, or one per name
+inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # each [C B T-1 V]
 reveal_type(inp)  # Tensor[C B T-1 V]
 reveal_type(tgt)  # Tensor[C B T-1 V]
 
@@ -98,8 +99,11 @@ full, short = logits[0], logits[0, :, :-1]  # [B, T, V], [B, T-1, V]
 reveal_type(short)  # Tensor[B, T-1, V]   (left to right; a count that doesn't match gives nothing)
 
 qkv = torch.randn(3, B, T, 16)  # [3, B, T, E]
-q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # [B, nh, T, hs]
+q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # each [B, nh, T, hs]
 reveal_type(k_)  # Tensor[B, nh, T, hs]   (unpacking a generator or a list works too)
+
+one, two = logits[0], logits[1]  # [B T V]
+reveal_type(two)  # Tensor[B T V]   (worked out: a plain shape on several names is ignored, `each` says it)
 
 # %% 🆕 A statement over several lines: the comment after its closing )
 agree = hits.float().mean((1, 2, 3))  # [C]
@@ -169,7 +173,7 @@ reveal_type(get_batch_declared(per_row := torch.randn(T))[0])  # Tensor   (d has
 
 def windows(d: Tensor, n: int) -> tuple[Tensor, Tensor]:
     # d: [N]
-    # out: x, y [B, T]
+    # out: x, y each [B, T]
     return d[: n * T].view(n, T), d[1 : n * T + 1].view(n, T)
 
 
@@ -284,8 +288,8 @@ reveal_type(as_float)  # Tensor[B, T]   (a written dtype wins; `float` clears it
 
 # %% 🆕 Lists, dicts and tuples: comments written the way Python writes the value
 # `[[B, T, E]]` a list of [B, T, E] (`L * [[B, T, E]]` with a count), `{str: [B, T, E]}` a dict's
-# values, `([B], [T])` a tuple, `([B, T], ...)` a tuple of any length. A plain `[B, T, E]` is
-# always a tensor: it never reaches into a container.
+# values. A tuple is `each [B, T]` (every element) or `[B], [T]` (one each; `([B], [T])` inside
+# another container). A plain `[B, T, E]` is always a tensor: it never reaches into a container.
 class Cache(Protocol):
     embed: Tensor  # [B, T, E]
     attn: list[Tensor]  # [[B, T, E]]
@@ -313,16 +317,18 @@ def counted(cache: Cache, h: Tensor):
     reveal_type(torch.stack(cache.blocks))  # Tensor[L, B, T, E]   (without a count: Tensor[_, B, T, E])
     norms = []  # [[C]]
     reveal_type(norms)  # list[Tensor[C]]   (an empty list: what it will hold)
+    agree, kl = [], []  # each [[C]]
+    reveal_type(kl)  # list[Tensor[C]]   (each name a list of [C])
     first, rest = h, [h]  # [B, T, E], [[B, T, E]]
     reveal_type(rest)  # list[Tensor[B, T, E]]   (stock: list[Tensor])
-    pair = (h, h[0])  # ([B, T, E], [T, E])
+    pair = (h, h[0])  # [B, T, E], [T, E]
     reveal_type(pair)  # tuple[Tensor[B, T, E], Tensor[T, E]]
-    chunks = h.chunk(4, dim=-1)  # ([B, T, E/4], ...)   (any length, like tuple[Tensor, ...])
+    chunks = h.chunk(4, dim=-1)  # each [B, T, E/4]   (any length, like tuple[Tensor, ...])
     reveal_type(chunks)  # tuple[Tensor[B, T, E/4], ...]
-    qkv = (h, h, h)  # 3 * ([B, T, E],)   (a count, as (x,) * 3 builds one)
+    qkv = (h, h, h)  # each [B, T, E]
     reveal_type(qkv)  # tuple[Tensor[B, T, E], Tensor[B, T, E], Tensor[B, T, E]]
-    wrong = (h, h, h)  # 2 * ([B, T, E],)
-    reveal_type(wrong)  # tuple[Tensor, Tensor, Tensor]   (2 doesn't match the 3 elements: ignored)
+    wrong = (h, h, h)  # [B, T, E]
+    reveal_type(wrong)  # tuple[Tensor, Tensor, Tensor]   (a plain shape doesn't spread over a tuple)
     return norms
 
 
@@ -357,6 +363,30 @@ def joined(cache: Cache):
     return stack
 
 
+# %% 🆕 zip, enumerate, reversed, list over a tensor give its rows, as a for loop does
+def per_name(lens_logits: Tensor, names: list[str]):
+    # lens_logits: [C, V]
+    probs = lens_logits.softmax(-1)
+    for name, l, p in zip(names, lens_logits, probs, strict=True):
+        reveal_type(p)  # Tensor[V]   (stock and before: Tensor)
+    for i, row in enumerate(lens_logits):
+        reveal_type(row)  # Tensor[V]
+    reveal_type(list(reversed(lens_logits)))  # list[Tensor[V]]
+    return probs
+
+
+# %% 🆕 Sizes read off a tensor: len(W), W.shape[0], W.size(-1) are its dims
+def table(W: Tensor, d: Tensor):
+    # W: [V, E]
+    # d: long[N]
+    ids = torch.arange(len(W), device=W.device)
+    reveal_type(ids)  # Tensor long[V]   (before: Tensor long[len(W)])
+    reveal_type(torch.zeros(W.shape[-1], len(d) - 4))  # Tensor[E, N-4]
+    # Hovering T in W.T shows `(constant) T: Tensor[E, V]`, the access's shape, not the
+    # attribute's declared Tensor.
+    return W.T @ W[ids]
+
+
 # %% 🆕 numpy arrays take shapes too: ndarray int64[n, T+1]
 def val_rows(n: int, T: int = 512):
     val = np.zeros(n * (T + 1) + 7, dtype=np.uint16)  # a token file, np.fromfile(...) in practice
@@ -382,3 +412,4 @@ per_layer(torch.rand(3), ['embed', 'attn0', 'ffn0'])
 
 print(agree.shape, inp.shape, per_layer(agree, ['embed', 'attn0', 'ffn0']))
 print(val_rows(2, T=4).shape)
+print(per_name(torch.randn(3, 5), ['embed', 'attn0', 'ffn0']).shape, table(torch.randn(V, 4), torch.arange(20)).shape)
