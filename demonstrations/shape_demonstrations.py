@@ -387,6 +387,59 @@ def table(W: Tensor, d: Tensor):
     return W.T @ W[ids]
 
 
+# %% 🆕 x.new_empty(...), new_zeros, new_ones, new_full: the sizes given
+def fill_in(rows: Tensor, C: int, E: int):
+    # rows: long[n, T + 1]
+    T = rows.shape[1] - 1
+    resid = rows.new_empty(C, len(rows) * T, E, dtype=torch.float32)
+    reveal_type(resid)  # Tensor[C, n*T, E]   (before: Tensor)
+    reveal_type(rows.new_zeros((C, E)))  # Tensor long[C, E]   (rows' dtype unless given)
+    top = rows[:, :1, None]
+    reveal_type(top)  # Tensor long[n, 1, 1]
+    reveal_type(top.flatten())  # Tensor long[n]   (a 1 in a product drops: before, n*1*1)
+    # Hovering a call puts the call on top: what goes in (a tensor as its type, anything else
+    # as written, only what's passed) and what it gives. The def below is the function's own
+    # signature again (before, it showed this call's shape as its return). Hovering new_empty:
+    #     (call) Tensor long[n, T + 1].new_empty(C, len(rows) * T, E, dtype=torch.float32) -> Tensor[C, n*T, E]
+    # `len(rows)` hovers `(call) len(Tensor long[n, T + 1]) -> n`, `rows.shape` hovers
+    # `shape: Size[n, T + 1]`, and a Protocol of your own lists its fields with their shapes.
+    return resid
+
+
+# %% 🆕 A call to your own function shows the shape in the call's terms
+def get_rows(n: int, T: int = 512) -> Tensor:
+    return torch.zeros(n, T + 1, dtype=torch.long)
+
+
+def call_sizes(bs: int, blk: int):
+    reveal_type(get_rows(bs, T=blk))  # Tensor long[bs, blk+1]   (before: Tensor long[n, T+1], get_rows's own names)
+    reveal_type(get_rows(2, T=6))  # Tensor long[2, 7]
+    reveal_type(get_rows(bs))  # Tensor long[bs, T+1]   (T left to its default keeps its name)
+    return get_rows(bs, T=blk)
+
+
+# A tensor argument binds its parameter's dims the same way, and a class the function says it
+# returns (`-> Run`) reads its fields with them. (That takes Run's B, T to be the function's B, T.)
+class Run(Protocol):
+    logits: Tensor  # [B, T, V]
+    attn: list[Tensor]  # [[B, T, E]]
+
+
+def run_on(idx: Tensor) -> Run:
+    # idx: long[B, T]
+    B, T = idx.shape
+    return SimpleNamespace(logits=torch.zeros(B, T, V), attn=[torch.zeros(B, T, 4)])
+
+
+def batches(rows: Tensor, batch: int):
+    # rows: long[n, T + 1]
+    for i in range(0, len(rows), batch):
+        run = run_on(rows[i : i + batch, :-1])
+        reveal_type(run.logits)  # Tensor[≤batch, T, V]   (before: Tensor[B, T, V], Run's own names)
+        reveal_type(run.attn[0])  # Tensor[≤batch, T, E]
+    return run.logits
+
+
 # %% 🆕 numpy arrays take shapes too: ndarray int64[n, T+1]
 def val_rows(n: int, T: int = 512):
     val = np.zeros(n * (T + 1) + 7, dtype=np.uint16)  # a token file, np.fromfile(...) in practice
@@ -413,3 +466,5 @@ per_layer(torch.rand(3), ['embed', 'attn0', 'ffn0'])
 print(agree.shape, inp.shape, per_layer(agree, ['embed', 'attn0', 'ffn0']))
 print(val_rows(2, T=4).shape)
 print(per_name(torch.randn(3, 5), ['embed', 'attn0', 'ffn0']).shape, table(torch.randn(V, 4), torch.arange(20)).shape)
+print(fill_in(torch.zeros(2, 5, dtype=torch.long), 3, 4).shape, call_sizes(2, 6).shape)
+print(batches(torch.zeros(4, 6, dtype=torch.long), 2).shape)
