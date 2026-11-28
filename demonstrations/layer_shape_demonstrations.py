@@ -8,7 +8,8 @@ from. This file shows where the shapes come from in a model, with almost no comm
       nn.Sequential and nn.ModuleList pass shapes through their layers
     - tensors made from sizes: torch.zeros(batch_size, n), torch.randint(V, (batch_size,)),
       torch.arange(block_size), torch.full, torch.eye
-    - einops.rearrange: the pattern's names take the input's dims
+    - einops.rearrange: the pattern's names take the input's dims; einops.einsum too, input
+      by input (`'b nh t hs, b nh s hs -> b nh t s'` on q, k is [B, nh, T, T])
     - nn.ModuleList counts its modules (ModuleList[nh * Head]), so torch.cat over them can
       add the heads back up: nh heads of [B, T, hs] are [B, T, E]
     - a factory returning one of several modules keeps the shape they agree on
@@ -19,6 +20,9 @@ from. This file shows where the shapes come from in a model, with almost no comm
       stores it), .bias [V]; nn.Embedding's weight, a norm's weight and bias too
     - properties: a `-> Tensor` property shows the shape its body gives, as a call does
     - return shapes: `# [?]` after a return, after the signature, or in an `out:` line
+    - a call keeps the callee's names unless it passes names: attn(torch.zeros(2, 8, n_embed))
+      is [B, T, E] (the hover's call line adds `# B=2, T=8`), attn(xs) with xs [N, S, E] is
+      [N, S, E] (`# N is B, S is T`)
 
 The letters come from the legend below: a `dims:` section in the module docstring, one TOML
 entry per line, `letter = "variable"  # description`. A size written with the variable prints as
@@ -31,6 +35,8 @@ project the letters; a docstring's entries win over those.
 Hovering a module shows its class with what calling it does, built-in or your own:
 `lm_head: Linear(input: Tensor[..., E]) -> Tensor[..., V]`, and in a call the call's result:
 `lm_head(x)` shows `-> Tensor[B, T, V]`. reveal_type prints the type: Linear([..., E]) -> [..., V].
+A Sequential takes what its first layer takes and returns what its layers give:
+`mlp: Sequential(input: Tensor[..., E]) -> Tensor[..., E]`.
 
 dims:
 B = "batch_size"  # batch size
@@ -49,7 +55,7 @@ from typing import reveal_type
 
 import torch
 import torch.nn.functional as F
-from einops import rearrange
+from einops import einsum, rearrange
 from torch import Tensor, nn
 
 
@@ -242,6 +248,30 @@ def scaled(x: Tensor) -> Tensor:
 
 
 reveal_type(scaled(torch.zeros(2, 3)))  # Tensor[N, M]
+
+# %% 🆕 einops.einsum: each input's names take its dims, by position
+def contract(q: Tensor, k: Tensor, z: Tensor, W_O: Tensor):
+    # q: [B, nh, T, hs]
+    # k: [B, nh, T, hs]
+    # z: [B, T, nh, hs]
+    # W_O: [nh, hs, E]
+    reveal_type(einsum(q, k, 'b nh t hs, b nh s hs -> b nh t s'))  # Tensor[B, nh, T, T]
+    reveal_type(einsum(z, W_O, 'b t nh hs, nh hs e -> b t nh e'))  # Tensor[B, T, nh, E]
+    reveal_type(einsum(z, W_O, 'b t nh hs, nh hs e -> b t e'))  # Tensor[B, T, E]   (heads summed)
+    reveal_type(einsum(z, 'b t nh hs -> b t'))  # Tensor[B, T]
+    reveal_type(einsum(z, 'b t (nh hs) -> b t'))  # Tensor   (einops refuses groups in einsum)
+
+
+# %% 🆕 A call keeps the callee's names; only names replace them
+# attn's forward takes x: [B, T, E]. Numbers don't replace B, T: the result reads as the model
+# names it, and hovering attn in the call shows `# B=2, T=8`. Names do (`# N is B, S is T`).
+reveal_type(attn(torch.zeros(2, 8, cfg.n_embed)))  # Tensor[B, T, E]
+
+
+def on_windows(xs: Tensor):
+    # xs: [N, S, E]
+    reveal_type(attn(xs))  # Tensor[N, S, E]
+
 
 print(
     lm_head(x).shape,

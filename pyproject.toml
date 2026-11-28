@@ -20,6 +20,7 @@ dev = [
 
 [tool.basedpyright]
 typeCheckingMode = "standard"
+shapeSeparator = "comma"  # the fork prints tensor shapes as [B, T]; without this it shows none
 
 [tool.ruff]
 line-length = 100

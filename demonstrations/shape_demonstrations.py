@@ -8,10 +8,12 @@ Stock basedpyright ignores the comment, so hovering logp, three lines later, say
 
 The rule:
     A comment that starts with a bracket, after an assignment or a variable annotation,
-    gives the tensors on that line a shape: the text inside the brackets, kept as written
-    (spaces or commas, C-1, (B*T), B=4). On a tuple (several names, a returned tuple),
-    `# each [B T]` gives every element the shape and `# [B, T+1], [B, T]` one shape per
-    element, also when unpacking a generator or a list; a plain `# [B T]` there gives none.
+    gives the tensors on that line a shape: the text inside the brackets (spaces or commas,
+    C-1, (B*T), B=4). Shapes print in the project's style, `shapeSeparator = "comma"` (or
+    "space") in [tool.basedpyright]; without the setting the fork shows no shapes. On a tuple
+    (several names, a returned tuple), `# each [B T]` gives every element the shape and
+    `# [B, T+1], [B, T]` one shape per element, also when unpacking a generator or a list; a
+    plain `# [B T]` there gives none.
     Containers are written as Python writes them: `[[B, T]]` a list of [B, T]
     (`L * [[B, T]]` with a count), `{str: [B, T]}` a dict's values, `([B], [T])` a tuple
     inside one of them. A line `name: [shape]` in a function's docstring, or in a comment at
@@ -59,13 +61,13 @@ B, T, V, C = 2, 6, 11, 3
 
 # %% 🆕 A comment at the end of an assignment line
 logits = torch.randn(C, B, T, V)  # [C B T V]
-reveal_type(logits)  # Tensor[C B T V]   (stock: Tensor)
+reveal_type(logits)  # Tensor[C, B, T, V]   (stock: Tensor)
 
 frames = torch.randn(B, T, 3, 8, 8)  # [B, T, C, H, W]
-reveal_type(frames)  # Tensor[B, T, C, H, W]   (commas kept as written)
+reveal_type(frames)  # Tensor[B, T, C, H, W]   (written with commas: either style reads)
 
 top = logits[-1].argmax(-1, keepdim=True)  # [B T 1]: the model's guess at each position
-reveal_type(top)  # Tensor long[B T 1]   (text after the ] is ignored)
+reveal_type(top)  # Tensor long[B, T, 1]   (text after the ] is ignored)
 
 loss = logits.mean()  # []
 reveal_type(loss)  # Tensor[]   (a 0-d tensor)
@@ -73,27 +75,27 @@ reveal_type(loss)  # Tensor[]   (a 0-d tensor)
 # %% 🆕 Later uses keep the shape
 logp = logits.log_softmax(-1)  # [C B T V]
 same = logp  # a plain copy keeps it
-reveal_type(same)  # Tensor[C B T V]
+reveal_type(same)  # Tensor[C, B, T, V]
 hits = logp.argmax(-1, keepdim=True) == top  # [C B T 1]
-reveal_type(logp)  # Tensor[C B T V]   (still, lines later)
+reveal_type(logp)  # Tensor[C, B, T, V]   (still, lines later)
 
 probs = logp.exp()
-reveal_type(probs)  # Tensor[C B T V]   (an op that keeps the shape: no comment needed)
+reveal_type(probs)  # Tensor[C, B, T, V]   (an op that keeps the shape: no comment needed)
 
 
 def later() -> None:
-    reveal_type(logp)  # Tensor[C B T V]   (a global read in a function)
+    reveal_type(logp)  # Tensor[C, B, T, V]   (a global read in a function)
 
 
 # %% 🆕 Reassigning with a new comment: each use shows the shape at that point
 x = torch.randn(B, T, 16)  # [B T E]
 x = x.reshape(B * T, 16)  # [(B*T) E]
-reveal_type(x)  # Tensor[(B*T) E]
+reveal_type(x)  # Tensor[(B*T), E]
 
 # %% 🆕 Several names on one line: `each` shape for all, or one per name
 inp, tgt = logits[:, :, :-1], logits[:, :, 1:]  # each [C B T-1 V]
-reveal_type(inp)  # Tensor[C B T-1 V]
-reveal_type(tgt)  # Tensor[C B T-1 V]
+reveal_type(inp)  # Tensor[C, B, T-1, V]
+reveal_type(tgt)  # Tensor[C, B, T-1, V]
 
 full, short = logits[0], logits[0, :, :-1]  # [B, T, V], [B, T-1, V]
 reveal_type(short)  # Tensor[B, T-1, V]   (left to right; a count that doesn't match gives nothing)
@@ -103,7 +105,7 @@ q_, k_, v_ = (t.reshape(B, 4, T, 4) for t in qkv)  # each [B, nh, T, hs]
 reveal_type(k_)  # Tensor[B, nh, T, hs]   (unpacking a generator or a list works too)
 
 one, two = logits[0], logits[1]  # [B T V]
-reveal_type(two)  # Tensor[B T V]   (worked out: a plain shape on several names is ignored, `each` says it)
+reveal_type(two)  # Tensor[B, T, V]   (worked out: a plain shape on several names is ignored, `each` says it)
 
 # %% 🆕 A statement over several lines: the comment after its closing )
 agree = hits.float().mean((1, 2, 3))  # [C]
@@ -127,7 +129,7 @@ class Attention(nn.Module):
         self.qkv = nn.Parameter(torch.randn(16, 48))  # [E 3E]
 
     def show(self) -> None:
-        reveal_type(self.qkv)  # Parameter[E 3E]   (a Tensor subclass)
+        reveal_type(self.qkv)  # Parameter[E, 3E]   (a Tensor subclass)
 
 
 # %% 🆕 Parameters: a docstring line "name: [shape]"
@@ -203,11 +205,11 @@ reveal_type(nxt)  # Tensor long[B, 1]
 
 # %% 🆕 Containers: tuples, dict keys, and lists of one shape keep shapes
 pair = (logits, x)
-reveal_type(pair)  # tuple[Tensor[C B T V], Tensor[(B*T) E]]
+reveal_type(pair)  # tuple[Tensor[C, B, T, V], Tensor[(B*T), E]]
 heads = {'logits': logits, 'x': x}
-reveal_type(heads)  # dict[{'logits': Tensor[C B T V], 'x': Tensor[(B*T) E]}]
+reveal_type(heads)  # dict[{'logits': Tensor[C, B, T, V], 'x': Tensor[(B*T), E]}]
 xs = [logits, logits]  # a list's element type is fixed by its first contents, shapes too
-reveal_type(xs)  # list[Tensor[C B T V]]
+reveal_type(xs)  # list[Tensor[C, B, T, V]]
 reveal_type(xs + [x])  # list[Tensor]   (+ or += with another shape drops it)
 reveal_type([logits, x])  # list[Tensor]   (different shapes: none)
 
@@ -239,8 +241,8 @@ rise = torch.cat([rise_mean.new_tensor([float('nan')]), rise_mean])
 reveal_type(rise)  # Tensor[C]   (cat adds 1 + (C-1))
 
 q = torch.randn(B, T, 16)  # [B T E]
-reveal_type(q @ q.transpose(-1, -2))  # Tensor[B T T]
-reveal_type(q.flatten(0, 1))  # Tensor[B*T E]
+reveal_type(q @ q.transpose(-1, -2))  # Tensor[B, T, T]
+reveal_type(q.flatten(0, 1))  # Tensor[B*T, E]
 reveal_type(q[q > 0])  # Tensor[_]   (a mask keeps `_` entries, how many isn't known)
 
 # %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
@@ -413,14 +415,17 @@ def fill_in(rows: Tensor, C: int, E: int):
     return resid
 
 
-# %% 🆕 A call to your own function shows the shape in the call's terms
+# %% 🆕 A call to your own function shows the shape in the call's names (names beat numbers)
 def get_rows(n: int, T: int = 512) -> Tensor:
     return torch.zeros(n, T + 1, dtype=torch.long)
 
 
 def call_sizes(bs: int, blk: int):
     reveal_type(get_rows(bs, T=blk))  # Tensor long[bs, blk+1]   (before: Tensor long[n, T+1], get_rows's own names)
-    reveal_type(get_rows(2, T=6))  # Tensor long[2, 7]
+    reveal_type(get_rows(2, T=6))  # Tensor long[n, T+1]   (numbers don't replace names)
+    # Hovering get_rows in that call shows what the names were bound to:
+    #     (call) get_rows(2, T=6) -> Tensor long[n, T+1]  # n=2, T=6
+    # and with names, which replace the callee's: `# bs is n, blk is T`
     reveal_type(get_rows(bs))  # Tensor long[bs, T+1]   (T left to its default keeps its name)
     return get_rows(bs, T=blk)
 
