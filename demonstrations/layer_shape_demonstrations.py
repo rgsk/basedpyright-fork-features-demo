@@ -19,7 +19,7 @@ from. This file shows where the shapes come from in a model, with almost no comm
     - parameters: nn.Linear(n_embed, vocab_size).weight is Tensor[V, E] ([out, in], as torch
       stores it), .bias [V]; nn.Embedding's weight, a norm's weight and bias too
     - properties: a `-> Tensor` property shows the shape its body gives, as a call does
-    - return shapes: `# [?]` after a return, after the signature, or in an `out:` line
+    - return shapes: after a return, after the signature, or in an `out:` line (`# [?]` fills in)
     - a call keeps the callee's names unless it passes names: attn(torch.zeros(2, 8, n_embed))
       is [B, T, E] (the hover's call line adds `# B=2, T=8`), attn(xs) with xs [N, S, E] is
       [N, S, E] (`# N is B, S is T`)
@@ -120,7 +120,7 @@ class Attention(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         # x: [B, T, E]
-        # out: [?]
+        # out: [B, T, E]
         qkv = rearrange(self.qkv(x), 'b t (three e) -> three b t e', three=3)
         reveal_type(qkv)  # Tensor[3, B, T, E]   ((three e) on 3*E with three=3: e is E)
         q, k, v = (rearrange(t, 'b t (nh hs) -> b nh t hs', nh=self.n_head) for t in qkv)
@@ -134,7 +134,7 @@ class Attention(nn.Module):
             self.qkv(x), 'b t (three nh hs) -> three b nh t hs', three=3, nh=self.n_head
         )
         reveal_type(q2)  # Tensor[B, nh, T, hs]
-        return self.proj(out)  # [?]
+        return self.proj(out)  # [B, T, E]
 
 
 attn = Attention(cfg)
@@ -149,7 +149,7 @@ class Head(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         # x: [B, T, E]
-        return self.query(x)  # [?]
+        return self.query(x)  # [B, T, hs]
 
 
 class MultiHead(nn.Module):
@@ -222,22 +222,23 @@ class Unembed(nn.Module):
     @property
     def W_U(self) -> Tensor:
         """The unembedding as TransformerLens shapes it: resid @ W_U is the logits."""
-        return self.unembed.weight.T  # [?]
+        return self.unembed.weight.T  # [E, V]
 
 
 reveal_type(Unembed(cfg).W_U)  # Tensor[E, V]   (before: Tensor, the annotation's)
 reveal_type(x @ Unembed(cfg).W_U)  # Tensor[B, T, V]
 
 
-# %% 🆕 Return shapes: `# [?]` after the return, after the signature, or in an `out:` line
-# With my-vscode-extension's shape markers, each `?` is shown as the worked-out shape:
-# `return x @ w  # [B, V]`, `) -> Tensor:  # [B, V]`, `# out: [B, V]`. A written shape there
-# gives callers that shape.
+# %% 🆕 Return shapes: after the return, after the signature, or in an `out:` line
+# A `# [?]` typed in any of the three fills in with the shape the returns give (my-vscode-
+# extension; or `basedpyright --shapes --fill`): `) -> Tensor:  # [B, V]` and
+# `return x @ w  # [B, V]` below were typed as `# [?]`. A written shape there gives callers that
+# shape, and is checked against the returns like any shape comment.
 def project(
     x: Tensor,  # [B, E]
     w: Tensor,  # [E, V]
-) -> Tensor:  # [?]
-    return x @ w  # [?]
+) -> Tensor:  # [B, V]
+    return x @ w  # [B, V]
 
 
 reveal_type(project(torch.zeros(2, 4), torch.zeros(4, 3)))  # Tensor[B, V]

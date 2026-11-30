@@ -173,9 +173,10 @@ def get_batch_declared(d: Tensor) -> tuple[Tensor, Tensor]:
 reveal_type(get_batch_declared(per_row := torch.randn(T))[0])  # Tensor   (d has no shape here)
 
 
+# The returns give [n, T], so the `out:` line is a reportShapeMismatch error; it still wins.
 def windows(d: Tensor, n: int) -> tuple[Tensor, Tensor]:
     # d: [N]
-    # out: x, y each [B, T]
+    # out: x, y each [B, T]   error: the fork works out each [n, T]
     return d[: n * T].view(n, T), d[1 : n * T + 1].view(n, T)
 
 
@@ -245,22 +246,32 @@ reveal_type(q @ q.transpose(-1, -2))  # Tensor[B, T, T]
 reveal_type(q.flatten(0, 1))  # Tensor[B*T, E]
 reveal_type(q[q > 0])  # Tensor[_]   (a mask keeps `_` entries, how many isn't known)
 
-# %% 🆕 Markers: `# [?]` shows the worked-out shape in the editor, without writing it
-# With my-vscode-extension's shape markers, each `?` below is replaced on screen by the shape,
-# in comment color: `# [C, B, T, V]`, `# [B, T, 1] the model's guess`, `# [B, T]`. The text
-# stays `# [?]`, so it follows the code as it changes. A marker gives no shape itself.
+# %% 🆕 Writing shapes: type `# [?]` and the fork writes the shape in
+# In VS Code (my-vscode-extension), typing the `?` of `# [?]` replaces the marker with the shape
+# the fork works out, as if you typed it: the three comments below were typed as `# [?]` (text
+# after it stays). One undo brings the `[?]` back. A `[?]` the fork can't work out stays `[?]`.
+# Markers not typed (pasted, or older code): the save action `source.fillShapes`, or
+# `basedpyright --shapes --fill <files>` (notebooks too).
 # (`?`, not an empty `[]`: typing `[` gets the `]` for free, and `# []` is a 0-d tensor.)
-marked = lens_logits.log_softmax(-1)  # [?]
-guess2 = marked[-1].argmax(-1, keepdim=True)  # [?] the model's guess
-x2, y2 = rows[:, :-1], rows[:, 1:]  # [?]
+marked = lens_logits.log_softmax(-1)  # [C, B, T, V]
+guess2 = marked[-1].argmax(-1, keepdim=True)  # long[B, T, 1] the model's guess
+x2, y2 = rows[:, :-1], rows[:, 1:]  # each long[B, T]
 reveal_type(guess2)  # Tensor long[B, T, 1]
 
-# %% 🆕 Comments you can drop: reportRedundantShapeComment
-# Off by default. `basedpyright --rule reportRedundantShapeComment=information <file>` reports
-# the comment below (the fork works out [B, T, V] without it); in VS Code,
-# `rgsk: Toggle Redundant Shape Comments` strikes it through.
-redundant = lens_logits[0].exp()  # [B, T, V]
-reveal_type(redundant)  # Tensor[B, T, V]
+# %% 🆕 Written shapes are checked against the code, dim by dim
+# Each dim of a written comment is compared with what the fork works out without the comment.
+# Confirmed dims show in italics in VS Code (my-vscode-extension), the look of a filled-in
+# marker, so writing a shape out costs nothing. A dim the fork doesn't know (`_`, `≤T`, a number
+# for a name) stays upright: only the comment says so. A comment that disagrees is a
+# reportShapeMismatch error (quick fix: the fork's shape), and the comment still wins.
+# `basedpyright --shapes <files>` lists every comment's status; `--update` rewrites mismatches.
+confirmed = lens_logits[0].exp()  # [B, T, V]
+reveal_type(confirmed)  # Tensor[B, T, V]   (all italic: the fork works out the same)
+parts = [lens_logits[0], lens_logits[1]]
+stacked = torch.stack(parts)  # [K, B, T, V]
+reveal_type(stacked)  # Tensor[K, B, T, V]   (K upright: the fork has `_` there)
+summed = lens_logits[0].sum(-1)  # [B, T, V]   error: the fork works out [B, T]
+reveal_type(summed)  # Tensor[B, T, V]   (the comment wins)
 
 
 # A `return` line's comment is checked too: the fork works out [B, T] for x.exp().
@@ -287,12 +298,12 @@ reveal_type(causal)  # Tensor bool[3, 3]
 
 def dtype_lines(ids):
     # ids: long[B, T]
-    # out: [?]
+    # out: long[B]
     reveal_type(ids)  # Tensor long[B, T]   (a dtype written before the bracket)
-    return ids[:, -1]  # [?]
+    return ids[:, -1]  # long[B]
 
 
-as_float = tokens  # float[B, T]
+as_float = tokens  # float[B, T]   error: the fork works out long[B, T]
 reveal_type(as_float)  # Tensor[B, T]   (a written dtype wins; `float` clears it)
 
 # %% 🆕 Lists, dicts and tuples: comments written the way Python writes the value
@@ -459,7 +470,7 @@ def val_rows(n: int, T: int = 512):
     reveal_type(rows)  # ndarray int64[n, T+1]   (stock: ndarray[tuple[int, int], dtype[signedinteger[_64Bit]]])
     reveal_type(rows.T)  # ndarray int64[T+1, n]
     reveal_type(torch.from_numpy(rows))  # Tensor long[n, T+1]   (int64 is torch's long)
-    return torch.from_numpy(rows)  # [?]
+    return torch.from_numpy(rows)  # long[n, T+1]
 
 
 # %% Not a shape (on purpose)
@@ -472,7 +483,8 @@ reveal_type(n_layers)  # int   (not a tensor)
 w: Tensor = logits
 reveal_type(w)  # Tensor   (a declared type wins over the value's shape, as with dicts)
 
-# Shapes never cause errors: a plain Tensor fits a Tensor[C] parameter, and back.
+# Shapes never make a call or an assignment fail: a plain Tensor fits a Tensor[C] parameter, and
+# back. (Only a comment that disagrees with the code is an error: reportShapeMismatch.)
 per_layer(torch.rand(3), ['embed', 'attn0', 'ffn0'])
 
 print(agree.shape, inp.shape, per_layer(agree, ['embed', 'attn0', 'ffn0']))
