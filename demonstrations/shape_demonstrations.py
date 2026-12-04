@@ -153,6 +153,14 @@ def norm(x, conditioning=None):
     return x
 
 
+# %% 🆕 Several parameters with one shape: names before the colon
+def logit_gap(right, wrong):
+    # right, wrong: long[B], one token id per prompt
+    reveal_type(right)  # Tensor long[B]   (before: no shape, only one name per line worked)
+    reveal_type(wrong)  # Tensor long[B]
+    return right - wrong
+
+
 # %% 🆕 Return shapes: from the body, through a `-> Tensor` annotation, or `out:`
 def get_batch(d: Tensor, *, batch_size: int, block_size: int):
     ix = torch.randint(len(d) - block_size, (batch_size,))  # [B]
