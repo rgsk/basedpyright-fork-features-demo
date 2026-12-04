@@ -22,7 +22,7 @@ from. This file shows where the shapes come from in a model, with almost no comm
     - return shapes: after a return, after the signature, or in an `out:` line (`# [?]` fills in)
     - a call keeps the callee's names unless it passes names: attn(torch.zeros(2, 8, n_embed))
       is [B, T, E] (the hover's call line adds `# B=2, T=8`), attn(xs) with xs [N, S, E] is
-      [N, S, E] (`# N is B, S is T`)
+      [N, S, E] (`# B=N, T=S`)
 
 The letters come from the legend below: a `dims:` section in the module docstring, one TOML
 entry per line, `letter = "variable"  # description`. A size written with the variable prints as
@@ -265,7 +265,7 @@ def contract(q: Tensor, k: Tensor, z: Tensor, W_O: Tensor):
 
 # %% 🆕 A call keeps the callee's names; only names replace them
 # attn's forward takes x: [B, T, E]. Numbers don't replace B, T: the result reads as the model
-# names it, and hovering attn in the call shows `# B=2, T=8`. Names do (`# N is B, S is T`).
+# names it, and hovering attn in the call shows `# B=2, T=8`. Names do (`# B=N, T=S`).
 reveal_type(attn(torch.zeros(2, 8, cfg.n_embed)))  # Tensor[B, T, E]
 
 

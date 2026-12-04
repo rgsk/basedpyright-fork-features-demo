@@ -454,7 +454,7 @@ def call_sizes(bs: int, blk: int):
     reveal_type(get_rows(2, T=6))  # Tensor long[n, T+1]   (numbers don't replace names)
     # Hovering get_rows in that call shows what the names were bound to:
     #     (call) get_rows(2, T=6) -> Tensor long[n, T+1]  # n=2, T=6
-    # and with names, which replace the callee's: `# bs is n, blk is T`
+    # and with names, which replace the callee's: `# n=bs, T=blk`
     reveal_type(get_rows(bs))  # Tensor long[bs, T+1]   (T left to its default keeps its name)
     return get_rows(bs, T=blk)
 
@@ -479,6 +479,20 @@ def batches(rows: Tensor, batch: int):
         reveal_type(run.logits)  # Tensor[≤batch, T, V]   (before: Tensor[B, T, V], Run's own names)
         reveal_type(run.attn[0])  # Tensor[≤batch, T, E]
     return run.logits
+
+
+# %% 🆕 `...` in a parameter's shape takes the dims the call has there
+def last_dim(resid: Tensor) -> Tensor:
+    # resid: [..., E]
+    # out: [..., 1]
+    return resid.sum(-1, keepdim=True)
+
+
+def rest_dims(x: Tensor):
+    # x: [B, T, E]
+    reveal_type(last_dim(x))  # Tensor[B, T, 1]   (before: Tensor[..., 1]); hover: # ...=[B, T]
+    reveal_type(last_dim(x[0, 0]))  # Tensor[1]
+    return last_dim(x)
 
 
 # %% 🆕 numpy arrays take shapes too: ndarray int64[n, T+1]
@@ -510,3 +524,4 @@ print(val_rows(2, T=4).shape)
 print(per_name(torch.randn(3, 5), ['embed', 'attn0', 'ffn0']).shape, table(torch.randn(V, 4), torch.arange(20)).shape)
 print(fill_in(torch.zeros(2, 5, dtype=torch.long), 3, 4).shape, call_sizes(2, 6).shape)
 print(batches(torch.zeros(4, 6, dtype=torch.long), 2).shape)
+print(rest_dims(torch.zeros(2, 3, 4)).shape)
