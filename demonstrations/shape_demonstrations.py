@@ -246,6 +246,15 @@ reveal_type(q @ q.transpose(-1, -2))  # Tensor[B, T, T]
 reveal_type(q.flatten(0, 1))  # Tensor[B*T, E]
 reveal_type(q[q > 0])  # Tensor[_]   (a mask keeps `_` entries, how many isn't known)
 
+# %% 🆕 Operations that return two tensors: topk, sort, max(dim), min(dim), median, ...
+top_probs, top_ids = lens_logits[-1, 0, -1].softmax(-1).topk(5)
+reveal_type(top_probs)  # Tensor[5]
+reveal_type(top_ids)  # Tensor long[5]   (indices are long)
+top3 = lens_logits.topk(3)
+reveal_type(top3)  # topk[Tensor[C, B, T, 3], Tensor long[C, B, T, 3]]
+reveal_type(top3.indices)  # Tensor long[C, B, T, 3]   (top3[1] too)
+reveal_type(lens_logits.max(-1).values)  # Tensor[C, B, T]
+
 # %% 🆕 Writing shapes: type `# [?]` and the fork writes the shape in
 # In VS Code (my-vscode-extension), typing the `?` of `# [?]` replaces the marker with the shape
 # the fork works out, as if you typed it: the three comments below were typed as `# [?]` (text
@@ -272,6 +281,15 @@ stacked = torch.stack(parts)  # [K, B, T, V]
 reveal_type(stacked)  # Tensor[K, B, T, V]   (K upright: the fork has `_` there)
 summed = lens_logits[0].sum(-1)  # [B, T, V]   error: the fork works out [B, T]
 reveal_type(summed)  # Tensor[B, T, V]   (the comment wins)
+
+# %% 🆕 Comments that follow the code: updateShapeComments
+# Opt-in (`updateShapeComments = true` in [tool.basedpyright]). Change the 5 below to 4 and save:
+# both comments are rewritten, since they matched before the change. `out:` lines and comments that
+# never matched (`summed` above) stay. Needs the save action `source.fillShapes` (my-vscode-extension).
+tk = lens_logits[0, 0, -1].topk(5)
+p5, i5 = tk  # [5], long[5]
+best_p = p5[:, None]  # [5, 1]
+reveal_type(best_p)  # Tensor[5, 1]
 
 
 # A `return` line's comment is checked too: the fork works out [B, T] for x.exp().
