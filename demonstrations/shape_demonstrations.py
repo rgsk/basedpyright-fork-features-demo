@@ -263,6 +263,18 @@ reveal_type(top3)  # topk[Tensor[C, B, T, 3], Tensor long[C, B, T, 3]]
 reveal_type(top3.indices)  # Tensor long[C, B, T, 3]   (top3[1] too)
 reveal_type(lens_logits.max(-1).values)  # Tensor[C, B, T]
 
+# %% 🆕 Several tensor indices pick pairs, like zip; diagonal
+L, H, N = 2, 4, 3
+pat = torch.rand(L, B, H, T, T)  # [L, B, H, T, T]
+q = torch.arange(N, 2 * N)
+reveal_type(q)  # Tensor long[N]
+reveal_type(pat[..., q, q - N + 1])  # Tensor[L, B, H, N]   (q[i] with q[i]-N+1; before: Tensor)
+reveal_type(pat[..., q[:, None], q])  # Tensor[L, B, H, N, N]   (every pair: [N, 1] with [N])
+reveal_type(lens_logits[0, :, q])  # Tensor[N, B, V]   (a slice between: their dims go first)
+reveal_type(pat.diagonal(-1, -2, -1))  # Tensor[L, B, H, T-1]   (attention to the token before)
+reveal_type(pat.diagonal(0, -2, -1))  # Tensor[L, B, H, T]   (to itself)
+reveal_type(lens_logits.diagonal(0, 0, 3))  # Tensor[B, T, _]   (C and V differ: length unknown)
+
 # %% 🆕 Writing shapes: type `# [?]` and the fork writes the shape in
 # In VS Code (my-vscode-extension), typing the `?` of `# [?]` replaces the marker with the shape
 # the fork works out, as if you typed it: the three comments below were typed as `# [?]` (text
